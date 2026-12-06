@@ -55,6 +55,7 @@ import com.example.data.ReaderSettings
 @Composable
 fun SettingsScreen(
   settings: ReaderSettings,
+  hasAllFilesAccess: Boolean,
   linkedFolders: Set<String>,
   onBack: () -> Unit,
   onTogglePdfNightMode: (Boolean) -> Unit,
@@ -62,6 +63,7 @@ fun SettingsScreen(
   onToggleAutoCheckUpdates: (Boolean) -> Unit,
   onSaveGithubRepo: (String) -> Unit,
   onCheckForUpdatesNow: () -> Unit,
+  onRequestAllFilesAccess: () -> Unit,
   onLinkFolder: () -> Unit,
   onUnlinkFolder: (String) -> Unit,
 ) {
@@ -89,6 +91,37 @@ fun SettingsScreen(
       horizontalAlignment = Alignment.CenterHorizontally,
       modifier = Modifier.fillMaxSize().padding(innerPadding),
     ) {
+      item {
+        Card(
+          shape = RoundedCornerShape(16.dp),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.fillMaxWidth().widthIn(max = 720.dp),
+        ) {
+          Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Text("Storage Permissions", style = MaterialTheme.typography.titleMedium)
+            Text(
+              text =
+                if (hasAllFilesAccess) "All Files Access is granted — scanning entire device storage."
+                else "All Files Access is not granted yet. Grant permission to auto-index all PDF and Office documents.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (!hasAllFilesAccess) {
+              Button(
+                onClick = onRequestAllFilesAccess,
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Text("Grant All Files Access")
+              }
+            }
+          }
+        }
+      }
+
       item {
         Card(
           shape = RoundedCornerShape(16.dp),

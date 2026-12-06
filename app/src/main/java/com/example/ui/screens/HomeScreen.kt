@@ -95,6 +95,7 @@ fun HomeScreen(
   onSearchQueryChange: (String) -> Unit,
   onOpenFilePicker: () -> Unit,
   onLinkFolderPicker: () -> Unit,
+  onRequestAllFilesAccess: () -> Unit,
   onRefreshScan: () -> Unit,
   onDocumentClick: (DocumentItem) -> Unit,
   onShareDocument: (DocumentItem) -> Unit,
@@ -223,6 +224,10 @@ fun HomeScreen(
           LinearProgressIndicator(
             modifier = Modifier.fillMaxWidth().height(2.dp),
           )
+        }
+
+        if (!uiState.hasAllFilesAccess) {
+          AllFilesPermissionBanner(onGrantClick = onRequestAllFilesAccess)
         }
 
         // Search Bar
@@ -576,6 +581,41 @@ private fun EmptyDocumentsCard(
           Spacer(modifier = Modifier.width(6.dp))
           Text("Link Folder")
         }
+      }
+    }
+  }
+}
+
+@Composable
+private fun AllFilesPermissionBanner(onGrantClick: () -> Unit) {
+  Card(
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+    shape = RoundedCornerShape(14.dp),
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp, vertical = 6.dp)
+        .testTag("all_files_banner"),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+        Text(
+          text = "Allow All Files Access",
+          style = MaterialTheme.typography.titleMedium,
+          color = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+        Text(
+          text = "Scan PDF, Word, Excel & PPT across Downloads, WhatsApp, and device storage.",
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+        )
+      }
+      Button(onClick = onGrantClick, modifier = Modifier.testTag("grant_all_files_button")) {
+        Text("Allow")
       }
     }
   }

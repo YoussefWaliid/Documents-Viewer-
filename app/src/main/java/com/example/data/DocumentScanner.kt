@@ -1,13 +1,18 @@
 package com.example.data
 
+import android.Manifest
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.provider.Settings
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.BuildConfig
 import com.example.model.DocTypeResolver
@@ -19,34 +24,116 @@ import java.io.File
 import java.io.FileOutputStream
 
 /**
- * Fast, zero-permission document scanner combining:
- * 1. Persisted Storage Access Framework (SAF) folder trees for instant recursive indexing.
- * 2. MediaStore.Downloads & MediaStore.Files queries for OS-accessible documents.
- * 3. Direct ContentResolver metadata resolution for external "Open With" intents.
+ * Full-device + SAF + MediaStore document scanner with Quick Actions.
+ * Supports:
+ * 1. All-Files Access (MANAGE_EXTERNAL_STORAGE on Android 11+, READ_EXTERNAL_STORAGE on Android 7-10)
+ *    to scan Downloads, Documents, WhatsApp, Telegram, and shared storage folders automatically.
+ * 2. Linked Storage Access Framework (SAF) folder trees.
+ * 3. MediaStore fallback.
  */
 class DocumentScanner(private val context: Context) {
+
+  fun hasAllFilesAccess(): Boolean =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      Environment.isExternalStorageManager()
+    } else {
+      ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.READ_EXTERNAL_STORAGE,
+      ) == PackageManager.PERMISSION_GRANTED
+    }
+
+  fun buildAllFilesAccessIntent(): Intent? {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      val appSpecific =
+        Intent(
+          Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+          Uri.parse("package:${BuildConfig.APPLICATION_ID}"),
+        )
+      return if (appSpecific.resolveActivity(context.packageManager) != null) {
+        appSpecific
+      } else {
+        Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+      }
+    }
+    return null
+  }
 
   suspend fun scanAllDocuments(linkedTreeUris: Set<String>): List<DocumentItem> =
     withContext(Dispatchers.IO) {
       val seenUris = LinkedHashMap<String, DocumentItem>()
+      val seenNameSizeKeys = HashSet<String>()
 
-      // 1. Scan persisted SAF folders first (fastest, reliable across Android 11-15+)
+      fun addIfUnique(doc: DocumentItem) {
+        val dedupKey = "${doc.name.lowercase()}_${doc.sizeBytes}"
+        if (seenUris.containsKey(doc.uriString)) return
+        if (doc.sizeBytes > 0L && !seenNameSizeKeys.add(dedupKey)) return
+        seenUris[doc.uriString] = doc
+      }
+
+      // 1. Direct full-storage scan when All Files Access is granted
+      if (hasAllFilesAccess()) {
+        scanExternalStorageRoot().forEach(::addIfUnique)
+      }
+
+      // 2. Scan persisted SAF folders
       linkedTreeUris.forEach { treeUriString ->
         runCatching {
           val treeUri = Uri.parse(treeUriString)
-          scanSafTree(treeUri, maxDepth = 3).forEach { doc ->
-            seenUris.putIfAbsent(doc.uriString, doc)
-          }
+          scanSafTree(treeUri, maxDepth = 4).forEach(::addIfUnique)
         }
       }
 
-      // 2. Scan MediaStore Downloads / Files (returns app-accessible files on Android 10-15+)
-      scanMediaStore().forEach { doc ->
-        seenUris.putIfAbsent(doc.uriString, doc)
-      }
+      // 3. Scan MediaStore Downloads / Files
+      scanMediaStore().forEach(::addIfUnique)
 
       seenUris.values.sortedByDescending { it.lastModifiedMillis }
     }
+
+  private fun scanExternalStorageRoot(): List<DocumentItem> {
+    val root = Environment.getExternalStorageDirectory() ?: return emptyList()
+    if (!root.exists() || !root.canRead()) return emptyList()
+
+    val results = mutableListOf<DocumentItem>()
+    val skippedDirs = setOf("Android", ".thumbnails", ".trash", "cache", "DCIM", "Pictures", "Music", "Movies")
+
+    fun walk(dir: File, depth: Int) {
+      if (depth > 6 || results.size >= 500) return
+      val children = dir.listFiles() ?: return
+      for (child in children) {
+        val name = child.name
+        if (name.startsWith(".")) continue
+        if (child.isDirectory) {
+          if (depth == 0 && name in skippedDirs) continue
+          if (name == "Android") continue
+          walk(child, depth + 1)
+        } else if (child.isFile && child.length() > 0L) {
+          val ext = DocTypeResolver.extensionFromNameOrMime(name, "")
+          if (ext in DocTypeResolver.supportedExtensions) {
+            val mime = mimeFromExtension(ext)
+            val parentLabel = child.parentFile?.name?.ifBlank { "Storage" } ?: "Storage"
+            val fileUri = Uri.fromFile(child).toString()
+            results.add(
+              DocumentItem(
+                id = fileUri,
+                uriString = fileUri,
+                name = name,
+                extension = ext,
+                sizeBytes = child.length(),
+                lastModifiedMillis = child.lastModified(),
+                category = DocTypeResolver.categoryFor(ext, mime),
+                mimeType = mime,
+                sourceLabel = parentLabel,
+              )
+            )
+          }
+        }
+      }
+    }
+
+    walk(root, 0)
+    return results
+  }
 
   private fun scanSafTree(treeUri: Uri, maxDepth: Int): List<DocumentItem> {
     val results = mutableListOf<DocumentItem>()
@@ -136,7 +223,7 @@ class DocumentScanner(private val context: Context) {
         val sizeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.SIZE)
         val modCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_MODIFIED)
 
-        while (cursor.moveToNext() && results.size < 250) {
+        while (cursor.moveToNext() && results.size < 300) {
           val id = if (idCol >= 0) cursor.getLong(idCol) else continue
           val name = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else ""
           val mime = if (mimeCol >= 0) cursor.getString(mimeCol).orEmpty() else ""
@@ -273,25 +360,27 @@ class DocumentScanner(private val context: Context) {
   suspend fun buildShareIntent(doc: DocumentItem): Intent =
     withContext(Dispatchers.IO) {
       val sourceUri = Uri.parse(doc.uriString)
+      // Always expose via FileProvider so Android 7+ never throws FileUriExposedException on file:// URIs
       val shareUri =
-        if (sourceUri.scheme == "content") {
-          // Copy to cache FileProvider so target apps always receive read access
-          runCatching {
-            val shareDir = File(context.cacheDir, "shared_docs").apply { mkdirs() }
-            val safeName = doc.name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            val tempFile = File(shareDir, safeName)
+        runCatching {
+          val shareDir = File(context.cacheDir, "shared_docs").apply { mkdirs() }
+          val safeName = doc.name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+          val tempFile = File(shareDir, safeName)
+          if (sourceUri.scheme == "file" && sourceUri.path != null) {
+            File(sourceUri.path!!).inputStream().use { input ->
+              FileOutputStream(tempFile).use { output -> input.copyTo(output) }
+            }
+          } else {
             context.contentResolver.openInputStream(sourceUri)?.use { input ->
               FileOutputStream(tempFile).use { output -> input.copyTo(output) }
             }
-            FileProvider.getUriForFile(
-              context,
-              "${BuildConfig.APPLICATION_ID}.fileprovider",
-              tempFile,
-            )
-          }.getOrDefault(sourceUri)
-        } else {
-          sourceUri
-        }
+          }
+          FileProvider.getUriForFile(
+            context,
+            "${BuildConfig.APPLICATION_ID}.fileprovider",
+            tempFile,
+          )
+        }.getOrDefault(sourceUri)
 
       val sendIntent =
         Intent(Intent.ACTION_SEND).apply {

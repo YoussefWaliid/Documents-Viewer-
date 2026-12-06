@@ -3,8 +3,10 @@ package com.example.ui.screens
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
@@ -61,7 +64,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -69,6 +75,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -78,12 +85,14 @@ import com.example.R
 import com.example.engine.ExcelSheet
 import com.example.engine.OfficeContent
 import com.example.engine.PptSlide
+import com.example.engine.TextAlign as DocTextAlign
 import com.example.engine.WordBlock
 import com.example.model.DocumentItem
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.NightBackground
 import com.example.ui.theme.NightBorder
 import com.example.ui.theme.NightSurface
+import com.example.ui.theme.NightSurfaceElevated
 import com.example.ui.theme.NightTextPrimary
 import com.example.ui.theme.NightTextSecondary
 
@@ -123,6 +132,7 @@ fun OfficeViewerScreen(
 
   val readerBg = if (nightMode) NightBackground else MaterialTheme.colorScheme.background
   val readerSurface = if (nightMode) NightSurface else MaterialTheme.colorScheme.surface
+  val readerAltSurface = if (nightMode) NightSurfaceElevated else MaterialTheme.colorScheme.surfaceVariant
   val readerText = if (nightMode) NightTextPrimary else MaterialTheme.colorScheme.onSurface
   val readerMuted = if (nightMode) NightTextSecondary else MaterialTheme.colorScheme.onSurfaceVariant
   val readerBorder = if (nightMode) NightBorder else MaterialTheme.colorScheme.outlineVariant
@@ -155,6 +165,7 @@ fun OfficeViewerScreen(
                   is OfficeContent.ExcelWorkbook -> "${c.sheets.size} sheet(s) • XLSX"
                   is OfficeContent.PowerPointDeck -> "${c.slides.size} slide(s) • PPTX"
                   is OfficeContent.PlainText -> "${c.lines.size} lines • ${doc.extension.uppercase()}"
+                  is OfficeContent.LegacyFallbackDocument -> "${c.extension} Legacy Preview"
                   else -> doc.extension.uppercase()
                 }
               Text(
@@ -197,7 +208,7 @@ fun OfficeViewerScreen(
           OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = { Text("Filter or highlight inside document…") },
+            placeholder = { Text("Filter or search inside document…") },
             singleLine = true,
             trailingIcon = {
               IconButton(
@@ -251,7 +262,9 @@ fun OfficeViewerScreen(
               WordReaderView(
                 doc = active,
                 query = searchQuery,
+                nightMode = nightMode,
                 surfaceColor = readerSurface,
+                altSurfaceColor = readerAltSurface,
                 textColor = readerText,
                 borderColor = readerBorder,
               )
@@ -260,6 +273,7 @@ fun OfficeViewerScreen(
                 workbook = active,
                 query = searchQuery,
                 surfaceColor = readerSurface,
+                altSurfaceColor = readerAltSurface,
                 textColor = readerText,
                 mutedColor = readerMuted,
                 borderColor = readerBorder,
@@ -270,6 +284,7 @@ fun OfficeViewerScreen(
                 horizontalPager = pptHorizontalPager,
                 query = searchQuery,
                 surfaceColor = readerSurface,
+                altSurfaceColor = readerAltSurface,
                 textColor = readerText,
                 mutedColor = readerMuted,
                 borderColor = readerBorder,
@@ -281,32 +296,14 @@ fun OfficeViewerScreen(
                 textColor = readerText,
                 mutedColor = readerMuted,
               )
-            is OfficeContent.UnsupportedLegacy ->
-              Box(
-                modifier = Modifier.fillMaxSize().padding(28.dp),
-                contentAlignment = Alignment.Center,
-              ) {
-                Card(
-                  colors = CardDefaults.cardColors(containerColor = readerSurface),
-                  border = BorderStroke(1.dp, readerBorder),
-                ) {
-                  Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                  ) {
-                    Text(
-                      text = "${active.extension} Legacy Format",
-                      style = MaterialTheme.typography.titleLarge,
-                      color = readerText,
-                    )
-                    Text(
-                      text = active.message,
-                      style = MaterialTheme.typography.bodyMedium,
-                      color = readerMuted,
-                    )
-                  }
-                }
-              }
+            is OfficeContent.LegacyFallbackDocument ->
+              LegacyFallbackView(
+                doc = active,
+                surfaceColor = readerSurface,
+                textColor = readerText,
+                mutedColor = readerMuted,
+                borderColor = readerBorder,
+              )
             null -> Unit
           }
         }
@@ -319,7 +316,9 @@ fun OfficeViewerScreen(
 private fun WordReaderView(
   doc: OfficeContent.WordDocument,
   query: String,
+  nightMode: Boolean,
   surfaceColor: Color,
+  altSurfaceColor: Color,
   textColor: Color,
   borderColor: Color,
 ) {
@@ -333,6 +332,7 @@ private fun WordReaderView(
             is WordBlock.Heading -> block.text.lowercase().contains(q)
             is WordBlock.Paragraph -> block.runs.joinToString("") { it.text }.lowercase().contains(q)
             is WordBlock.Table -> block.rows.flatten().any { it.lowercase().contains(q) }
+            is WordBlock.ImageBlock -> true
           }
         }
       }
@@ -342,8 +342,18 @@ private fun WordReaderView(
     LazyColumn(
       contentPadding = PaddingValues(16.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
-      modifier = Modifier.fillMaxSize().widthIn(max = 780.dp),
+      modifier = Modifier.fillMaxSize().widthIn(max = 820.dp),
     ) {
+      if (filteredBlocks.isEmpty()) {
+        item {
+          Text(
+            text = "No readable text blocks found in this Word document.",
+            style = MaterialTheme.typography.bodyLarge,
+            color = textColor,
+            modifier = Modifier.padding(24.dp),
+          )
+        }
+      }
       items(filteredBlocks) { block ->
         when (block) {
           is WordBlock.Heading -> {
@@ -358,7 +368,8 @@ private fun WordReaderView(
               style = style,
               color = textColor,
               fontWeight = FontWeight.Bold,
-              modifier = Modifier.padding(top = 6.dp),
+              textAlign = block.align.toComposeAlign(),
+              modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             )
           }
           is WordBlock.Paragraph -> {
@@ -368,12 +379,18 @@ private fun WordReaderView(
                   withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("•  ") }
                 }
                 block.runs.forEach { run ->
+                  val parsedColor =
+                    if (!nightMode && run.colorHex != null) {
+                      runCatching { Color(android.graphics.Color.parseColor("#${run.colorHex}")) }
+                        .getOrNull()
+                    } else null
                   withStyle(
                     SpanStyle(
                       fontWeight = if (run.bold) FontWeight.Bold else FontWeight.Normal,
                       fontStyle = if (run.italic) FontStyle.Italic else FontStyle.Normal,
                       textDecoration =
                         if (run.underline) TextDecoration.Underline else TextDecoration.None,
+                      color = parsedColor ?: Color.Unspecified,
                     )
                   ) {
                     append(run.text)
@@ -384,37 +401,76 @@ private fun WordReaderView(
               text = annotated,
               style = MaterialTheme.typography.bodyLarge,
               color = textColor,
-              modifier = Modifier.padding(start = if (block.isBullet) 8.dp else 0.dp),
-            )
-          }
-          is WordBlock.Table -> {
-            Column(
+              textAlign = block.align.toComposeAlign(),
               modifier =
                 Modifier
                   .fillMaxWidth()
-                  .horizontalScroll(rememberScrollState())
-                  .border(1.dp, borderColor, RoundedCornerShape(8.dp))
-                  .background(surfaceColor, RoundedCornerShape(8.dp)),
+                  .padding(start = if (block.isBullet) 10.dp else 0.dp),
+            )
+          }
+          is WordBlock.ImageBlock -> {
+            Card(
+              shape = RoundedCornerShape(12.dp),
+              colors = CardDefaults.cardColors(containerColor = surfaceColor),
+              border = BorderStroke(1.dp, borderColor),
+              modifier = Modifier.fillMaxWidth(),
             ) {
-              block.rows.forEachIndexed { rowIdx, row ->
-                Row {
-                  row.forEach { cell ->
-                    Text(
-                      text = cell,
-                      style = MaterialTheme.typography.bodyMedium,
-                      fontWeight = if (rowIdx == 0) FontWeight.SemiBold else FontWeight.Normal,
-                      color = textColor,
-                      modifier =
-                        Modifier
-                          .widthIn(min = 100.dp, max = 220.dp)
-                          .border(0.5.dp, borderColor)
-                          .padding(8.dp),
-                    )
-                  }
-                }
-              }
+              Image(
+                bitmap = block.bitmap.asImageBitmap(),
+                contentDescription = block.description,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).padding(6.dp),
+              )
             }
           }
+          is WordBlock.Table -> {
+            OoxmlTableView(
+              rows = block.rows,
+              surfaceColor = surfaceColor,
+              headerSurfaceColor = altSurfaceColor,
+              textColor = textColor,
+              borderColor = borderColor,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun OoxmlTableView(
+  rows: List<List<String>>,
+  surfaceColor: Color,
+  headerSurfaceColor: Color,
+  textColor: Color,
+  borderColor: Color,
+) {
+  Column(
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .horizontalScroll(rememberScrollState())
+        .border(1.dp, borderColor, RoundedCornerShape(8.dp))
+        .background(surfaceColor, RoundedCornerShape(8.dp)),
+  ) {
+    rows.forEachIndexed { rowIdx, row ->
+      Row(
+        modifier =
+          Modifier.background(if (rowIdx == 0) headerSurfaceColor else surfaceColor),
+      ) {
+        row.forEach { cell ->
+          Text(
+            text = cell,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (rowIdx == 0) FontWeight.SemiBold else FontWeight.Normal,
+            color = textColor,
+            modifier =
+              Modifier
+                .widthIn(min = 104.dp, max = 260.dp)
+                .border(0.5.dp, borderColor)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+          )
         }
       }
     }
@@ -426,6 +482,7 @@ private fun ExcelReaderView(
   workbook: OfficeContent.ExcelWorkbook,
   query: String,
   surfaceColor: Color,
+  altSurfaceColor: Color,
   textColor: Color,
   mutedColor: Color,
   borderColor: Color,
@@ -439,6 +496,8 @@ private fun ExcelReaderView(
 
   var selectedSheetIndex by remember { mutableIntStateOf(0) }
   val activeSheet = workbook.sheets[selectedSheetIndex.coerceIn(0, workbook.sheets.lastIndex)]
+  var selectedCellCoord by remember(selectedSheetIndex) { mutableStateOf<String?>(null) }
+  var selectedCellValue by remember(selectedSheetIndex) { mutableStateOf<String?>(null) }
 
   Column(modifier = Modifier.fillMaxSize()) {
     if (workbook.sheets.size > 1) {
@@ -453,10 +512,50 @@ private fun ExcelReaderView(
       }
     }
 
+    // Cell Inspector / Formula Bar
+    Surface(
+      color = altSurfaceColor,
+      border = BorderStroke(0.5.dp, borderColor),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Surface(
+          color = MaterialTheme.colorScheme.primaryContainer,
+          shape = RoundedCornerShape(6.dp),
+        ) {
+          Text(
+            text = selectedCellCoord ?: "fx",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+          )
+        }
+        Text(
+          text = selectedCellValue ?: "Tap any cell to inspect full text",
+          style = MaterialTheme.typography.bodyMedium,
+          fontFamily = JetBrainsMonoFamily,
+          color = if (selectedCellValue != null) textColor else mutedColor,
+          maxLines = 3,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
+      }
+    }
+
     SpreadsheetGrid(
       sheet = activeSheet,
       query = query,
+      selectedCoord = selectedCellCoord,
+      onCellTap = { coord, value ->
+        selectedCellCoord = coord
+        selectedCellValue = value
+      },
       surfaceColor = surfaceColor,
+      altSurfaceColor = altSurfaceColor,
       textColor = textColor,
       mutedColor = mutedColor,
       borderColor = borderColor,
@@ -468,22 +567,23 @@ private fun ExcelReaderView(
 private fun SpreadsheetGrid(
   sheet: ExcelSheet,
   query: String,
+  selectedCoord: String?,
+  onCellTap: (String, String) -> Unit,
   surfaceColor: Color,
+  altSurfaceColor: Color,
   textColor: Color,
   mutedColor: Color,
   borderColor: Color,
 ) {
   val horizontalScroll = rememberScrollState()
-  val cellWidth = 128.dp
-  val rowNumWidth = 48.dp
+  val rowNumWidth = 52.dp
 
   val displayedRows =
     remember(sheet.rows, query) {
-      val indexed = sheet.rows.mapIndexed { idx, row -> (idx + 1) to row }
-      if (query.isBlank()) indexed
+      if (query.isBlank()) sheet.rows
       else {
         val q = query.lowercase()
-        indexed.filter { (_, row) -> row.any { it.lowercase().contains(q) } }
+        sheet.rows.filter { row -> row.cells.any { it.lowercase().contains(q) } }
       }
     }
 
@@ -493,7 +593,7 @@ private fun SpreadsheetGrid(
       modifier =
         Modifier
           .fillMaxWidth()
-          .background(surfaceColor)
+          .background(altSurfaceColor)
           .horizontalScroll(horizontalScroll),
     ) {
       Box(
@@ -506,11 +606,12 @@ private fun SpreadsheetGrid(
       ) {
         Text("#", style = MaterialTheme.typography.labelSmall, color = mutedColor)
       }
-      sheet.columnHeaders.forEach { colName ->
+      sheet.columnHeaders.forEachIndexed { colIdx, colName ->
+        val w = sheet.columnWidthsDp.getOrElse(colIdx) { 120 }.dp
         Box(
           modifier =
             Modifier
-              .width(cellWidth)
+              .width(w)
               .height(34.dp)
               .border(0.5.dp, borderColor),
           contentAlignment = Alignment.Center,
@@ -525,35 +626,56 @@ private fun SpreadsheetGrid(
     }
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
-      items(displayedRows, key = { it.first }) { (rowNum, rowCells) ->
+      itemsIndexed(displayedRows, key = { _, row -> row.rowNumber }) { visualIdx, row ->
+        val isFirstHeader = row.rowNumber == 1
+        val rowBg =
+          when {
+            isFirstHeader -> altSurfaceColor
+            visualIdx % 2 == 1 -> altSurfaceColor.copy(alpha = 0.4f)
+            else -> surfaceColor
+          }
         Row(
           modifier =
             Modifier
               .fillMaxWidth()
+              .background(rowBg)
               .horizontalScroll(horizontalScroll),
         ) {
           Box(
             modifier =
               Modifier
                 .width(rowNumWidth)
-                .height(40.dp)
-                .background(surfaceColor)
+                .height(42.dp)
+                .background(altSurfaceColor)
                 .border(0.5.dp, borderColor),
             contentAlignment = Alignment.Center,
           ) {
             Text(
-              text = rowNum.toString(),
+              text = row.rowNumber.toString(),
               style = MaterialTheme.typography.labelSmall,
               color = mutedColor,
             )
           }
-          rowCells.forEach { value ->
+          row.cells.forEachIndexed { colIdx, value ->
+            val colName = sheet.columnHeaders.getOrElse(colIdx) { "" }
+            val coord = "$colName${row.rowNumber}"
+            val isSelected = selectedCoord == coord
+            val w = sheet.columnWidthsDp.getOrElse(colIdx) { 120 }.dp
+
             Box(
               modifier =
                 Modifier
-                  .width(cellWidth)
-                  .height(40.dp)
-                  .border(0.5.dp, borderColor)
+                  .width(w)
+                  .height(42.dp)
+                  .background(
+                    if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    else Color.Transparent
+                  )
+                  .border(
+                    width = if (isSelected) 1.5.dp else 0.5.dp,
+                    color = if (isSelected) MaterialTheme.colorScheme.primary else borderColor,
+                  )
+                  .clickable { onCellTap(coord, value) }
                   .padding(horizontal = 8.dp),
               contentAlignment = Alignment.CenterStart,
             ) {
@@ -561,8 +683,9 @@ private fun SpreadsheetGrid(
                 text = value,
                 style = MaterialTheme.typography.bodyMedium,
                 fontFamily = JetBrainsMonoFamily,
+                fontWeight = if (isFirstHeader) FontWeight.SemiBold else FontWeight.Normal,
                 color = textColor,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
               )
             }
@@ -579,6 +702,7 @@ private fun PptReaderView(
   horizontalPager: Boolean,
   query: String,
   surfaceColor: Color,
+  altSurfaceColor: Color,
   textColor: Color,
   mutedColor: Color,
   borderColor: Color,
@@ -590,7 +714,7 @@ private fun PptReaderView(
         val q = query.lowercase()
         deck.slides.filter { slide ->
           slide.title.lowercase().contains(q) ||
-            slide.bodyParagraphs.any { it.lowercase().contains(q) } ||
+            slide.bodyItems.any { it.text.lowercase().contains(q) } ||
             slide.notes.lowercase().contains(q)
         }
       }
@@ -614,8 +738,9 @@ private fun PptReaderView(
       ) { idx ->
         SlideCard(
           slide = slides[idx],
-          totalSlides = slides.size,
+          totalSlides = deck.slides.size,
           surfaceColor = surfaceColor,
+          altSurfaceColor = altSurfaceColor,
           textColor = textColor,
           mutedColor = mutedColor,
           borderColor = borderColor,
@@ -633,13 +758,14 @@ private fun PptReaderView(
     LazyColumn(
       contentPadding = PaddingValues(16.dp),
       verticalArrangement = Arrangement.spacedBy(14.dp),
-      modifier = Modifier.fillMaxSize().widthIn(max = 780.dp),
+      modifier = Modifier.fillMaxSize().widthIn(max = 820.dp),
     ) {
       items(slides, key = { it.slideNumber }) { slide ->
         SlideCard(
           slide = slide,
           totalSlides = deck.slides.size,
           surfaceColor = surfaceColor,
+          altSurfaceColor = altSurfaceColor,
           textColor = textColor,
           mutedColor = mutedColor,
           borderColor = borderColor,
@@ -655,6 +781,7 @@ private fun SlideCard(
   slide: PptSlide,
   totalSlides: Int,
   surfaceColor: Color,
+  altSurfaceColor: Color,
   textColor: Color,
   mutedColor: Color,
   borderColor: Color,
@@ -672,21 +799,16 @@ private fun SlideCard(
       modifier = Modifier.fillMaxWidth(),
     ) {
       item {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
+        Surface(
+          color = MaterialTheme.colorScheme.primaryContainer,
+          shape = RoundedCornerShape(6.dp),
         ) {
-          Surface(
-            color = MaterialTheme.colorScheme.primaryContainer,
-            shape = RoundedCornerShape(6.dp),
-          ) {
-            Text(
-              text = "SLIDE ${slide.slideNumber} / $totalSlides",
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onPrimaryContainer,
-              modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            )
-          }
+          Text(
+            text = "SLIDE ${slide.slideNumber} / $totalSlides",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+          )
         }
       }
       item {
@@ -694,13 +816,41 @@ private fun SlideCard(
           text = slide.title,
           style = MaterialTheme.typography.headlineMedium,
           color = textColor,
+          fontWeight = FontWeight.Bold,
         )
       }
-      items(slide.bodyParagraphs) { paragraph ->
+      if (slide.images.isNotEmpty()) {
+        items(slide.images) { bmp ->
+          Image(
+            bitmap = bmp.asImageBitmap(),
+            contentDescription = "Slide ${slide.slideNumber} visual",
+            contentScale = ContentScale.Fit,
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .heightIn(max = 260.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(altSurfaceColor),
+          )
+        }
+      }
+      items(slide.bodyItems) { bullet ->
+        val indent = (bullet.level * 14).dp
         Text(
-          text = "•  $paragraph",
+          text = "${if (bullet.level > 0) "◦" else "•"}  ${bullet.text}",
           style = MaterialTheme.typography.bodyLarge,
+          fontWeight = if (bullet.bold) FontWeight.SemiBold else FontWeight.Normal,
           color = textColor,
+          modifier = Modifier.padding(start = indent),
+        )
+      }
+      items(slide.tables) { tbl ->
+        OoxmlTableView(
+          rows = tbl,
+          surfaceColor = surfaceColor,
+          headerSurfaceColor = altSurfaceColor,
+          textColor = textColor,
+          borderColor = borderColor,
         )
       }
       if (slide.notes.isNotBlank()) {
@@ -767,3 +917,44 @@ private fun PlainTextReaderView(
     }
   }
 }
+
+@Composable
+private fun LegacyFallbackView(
+  doc: OfficeContent.LegacyFallbackDocument,
+  surfaceColor: Color,
+  textColor: Color,
+  mutedColor: Color,
+  borderColor: Color,
+) {
+  LazyColumn(
+    contentPadding = PaddingValues(16.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+    modifier = Modifier.fillMaxSize().widthIn(max = 800.dp),
+  ) {
+    item {
+      Card(
+        colors = CardDefaults.cardColors(containerColor = surfaceColor),
+        border = BorderStroke(1.dp, borderColor),
+      ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            text = "${doc.extension} Legacy Format Notice",
+            style = MaterialTheme.typography.titleMedium,
+            color = textColor,
+          )
+          Text(text = doc.notice, style = MaterialTheme.typography.bodyMedium, color = mutedColor)
+        }
+      }
+    }
+    items(doc.extractedLines) { line ->
+      Text(text = line, style = MaterialTheme.typography.bodyMedium, color = textColor)
+    }
+  }
+}
+
+private fun DocTextAlign.toComposeAlign(): TextAlign =
+  when (this) {
+    DocTextAlign.CENTER -> TextAlign.Center
+    DocTextAlign.END -> TextAlign.End
+    DocTextAlign.START -> TextAlign.Start
+  }

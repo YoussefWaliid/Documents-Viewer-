@@ -50,6 +50,7 @@ sealed class UpdateDialogState {
 
 data class HomeUiState(
   val isScanning: Boolean = true,
+  val hasAllFilesAccess: Boolean = false,
   val selectedCategory: DocCategory = DocCategory.ALL,
   val searchQuery: String = "",
   val scannedDocuments: List<DocumentItem> = emptyList(),
@@ -92,6 +93,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   private val scannedDocsFlow = MutableStateFlow<List<DocumentItem>>(emptyList())
   private val isScanningFlow = MutableStateFlow(true)
+  private val hasAllFilesAccessFlow = MutableStateFlow(scanner.hasAllFilesAccess())
   private val selectedCategoryFlow = MutableStateFlow(DocCategory.ALL)
   private val searchQueryFlow = MutableStateFlow("")
   private val activeDetailsFlow = MutableStateFlow<DocumentDetails?>(null)
@@ -111,6 +113,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   val uiState: StateFlow<HomeUiState> =
     combine(
       isScanningFlow,
+      hasAllFilesAccessFlow,
       selectedCategoryFlow,
       searchQueryFlow,
       scannedDocsFlow,
@@ -125,16 +128,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       @Suppress("UNCHECKED_CAST")
       HomeUiState(
         isScanning = values[0] as Boolean,
-        selectedCategory = values[1] as DocCategory,
-        searchQuery = values[2] as String,
-        scannedDocuments = values[3] as List<DocumentItem>,
-        recentDocuments = values[4] as List<DocumentItem>,
-        linkedFolders = values[5] as Set<String>,
-        readerSettings = values[6] as ReaderSettings,
-        activeDetails = values[7] as DocumentDetails?,
-        renameTarget = values[8] as DocumentItem?,
-        deleteTarget = values[9] as DocumentItem?,
-        snackbarMessage = values[10] as String?,
+        hasAllFilesAccess = values[1] as Boolean,
+        selectedCategory = values[2] as DocCategory,
+        searchQuery = values[3] as String,
+        scannedDocuments = values[4] as List<DocumentItem>,
+        recentDocuments = values[5] as List<DocumentItem>,
+        linkedFolders = values[6] as Set<String>,
+        readerSettings = values[7] as ReaderSettings,
+        activeDetails = values[8] as DocumentDetails?,
+        renameTarget = values[9] as DocumentItem?,
+        deleteTarget = values[10] as DocumentItem?,
+        snackbarMessage = values[11] as String?,
       )
     }.stateIn(
       scope = viewModelScope,
@@ -152,9 +156,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun refreshStorageAccessAndScanIfChanged() {
+    val grantedNow = scanner.hasAllFilesAccess()
+    val previous = hasAllFilesAccessFlow.value
+    hasAllFilesAccessFlow.value = grantedNow
+    if (grantedNow && !previous) {
+      refreshDocuments()
+    }
+  }
+
+  fun buildAllFilesAccessIntent(): Intent? = scanner.buildAllFilesAccessIntent()
+
   fun refreshDocuments() {
     viewModelScope.launch {
       isScanningFlow.value = true
+      hasAllFilesAccessFlow.value = scanner.hasAllFilesAccess()
       val folders = prefs.linkedFolders.first()
       val docs = scanner.scanAllDocuments(folders)
       scannedDocsFlow.value = docs

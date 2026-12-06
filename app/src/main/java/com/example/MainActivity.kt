@@ -1,7 +1,9 @@
 package com.example
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -9,12 +11,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -60,6 +67,7 @@ class MainActivity : ComponentActivity() {
       DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
           if (event == Lifecycle.Event.ON_RESUME) {
+            viewModel.refreshStorageAccessAndScanIfChanged()
             viewModel.recheckInstallPermissionAndInstall { installIntent ->
               startActivity(installIntent)
             }
@@ -121,6 +129,30 @@ private fun DocSwiftApp(
 ) {
   val navController = rememberNavController()
   var activeDocument by remember { mutableStateOf<DocumentItem?>(null) }
+  var hasPromptedAllFilesThisSession by rememberSaveable { mutableStateOf(false) }
+  var showPermissionPrompt by remember { mutableStateOf(false) }
+
+  val legacyStoragePermissionLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+      if (granted) {
+        viewModel.refreshDocuments()
+      }
+    }
+
+  fun requestAllFilesPermission() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      viewModel.buildAllFilesAccessIntent()?.let(onLaunchIntent)
+    } else {
+      legacyStoragePermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+  }
+
+  LaunchedEffect(uiState.hasAllFilesAccess) {
+    if (!uiState.hasAllFilesAccess && !hasPromptedAllFilesThisSession) {
+      hasPromptedAllFilesThisSession = true
+      showPermissionPrompt = true
+    }
+  }
 
   fun openDocInViewer(doc: DocumentItem) {
     activeDocument = doc
@@ -153,6 +185,33 @@ private fun DocSwiftApp(
       }
     }
 
+  if (showPermissionPrompt && !uiState.hasAllFilesAccess) {
+    AlertDialog(
+      onDismissRequest = { showPermissionPrompt = false },
+      title = { Text("Access All Documents") },
+      text = {
+        Text(
+          "Allow DocSwift to read all files on your device so it can automatically find and organize your PDF, Word, Excel, PowerPoint, and text documents."
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            showPermissionPrompt = false
+            requestAllFilesPermission()
+          }
+        ) {
+          Text("Allow Access")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showPermissionPrompt = false }) {
+          Text("Later")
+        }
+      },
+    )
+  }
+
   NavHost(navController = navController, startDestination = Routes.HOME) {
     composable(Routes.HOME) {
       HomeScreen(
@@ -162,6 +221,7 @@ private fun DocSwiftApp(
         onSearchQueryChange = viewModel::updateSearchQuery,
         onOpenFilePicker = { openDocumentLauncher.launch(DocTypeResolver.openDocumentMimeTypes) },
         onLinkFolderPicker = { openFolderLauncher.launch(null) },
+        onRequestAllFilesAccess = ::requestAllFilesPermission,
         onRefreshScan = viewModel::refreshDocuments,
         onDocumentClick = ::openDocInViewer,
         onShareDocument = { doc -> viewModel.shareDocument(doc, onLaunchIntent) },
@@ -209,6 +269,7 @@ private fun DocSwiftApp(
     composable(Routes.SETTINGS) {
       SettingsScreen(
         settings = uiState.readerSettings,
+        hasAllFilesAccess = uiState.hasAllFilesAccess,
         linkedFolders = uiState.linkedFolders,
         onBack = { navController.popBackStack() },
         onTogglePdfNightMode = viewModel::setPdfNightMode,
@@ -216,6 +277,7 @@ private fun DocSwiftApp(
         onToggleAutoCheckUpdates = viewModel::setAutoCheckUpdates,
         onSaveGithubRepo = viewModel::setGithubRepo,
         onCheckForUpdatesNow = { viewModel.checkForUpdates(manual = true) },
+        onRequestAllFilesAccess = ::requestAllFilesPermission,
         onLinkFolder = { openFolderLauncher.launch(null) },
         onUnlinkFolder = viewModel::unlinkSafFolder,
       )
