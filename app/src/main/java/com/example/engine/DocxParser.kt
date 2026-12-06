@@ -179,7 +179,21 @@ internal object DocxParser {
                 runText.append(parser.nextText())
               }
               "tab" -> if (inRun && !vanishInRun) runText.append("    ")
-              "br" -> if (inRun && !vanishInRun) runText.append("\n")
+              "br" -> {
+                val brType = attr(parser, "type")
+                if (brType.equals("page", ignoreCase = true) && tableDepth == 0) {
+                  if (blocks.isNotEmpty() && blocks.last() !is WordBlock.PageBreak) {
+                    blocks.add(WordBlock.PageBreak)
+                  }
+                } else if (inRun && !vanishInRun) {
+                  runText.append("\n")
+                }
+              }
+              "lastRenderedPageBreak" -> if (tableDepth == 0) {
+                if (blocks.isNotEmpty() && blocks.last() !is WordBlock.PageBreak) {
+                  blocks.add(WordBlock.PageBreak)
+                }
+              }
               "blip" -> if (tableDepth == 0) {
                 val embedId = attr(parser, "embed")
                 val mediaPath = relMap[embedId]

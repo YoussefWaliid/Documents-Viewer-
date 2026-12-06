@@ -143,4 +143,21 @@ class DocSwiftUnitTest {
     assertTrue(com.example.engine.OfficeXmlUtils.containsRtlText("كشف أصناف السجاد التركى"))
     assertTrue(!com.example.engine.OfficeXmlUtils.containsRtlText("Quarterly Report 2026"))
   }
+
+  @Test
+  fun wordPagination_splitsAtExplicitPageBreaks() {
+    val blocks =
+      listOf(
+        com.example.engine.WordBlock.Heading(level = 1, text = "Page 1 Title"),
+        com.example.engine.WordBlock.Paragraph(
+          runs = listOf(com.example.engine.StyledRun("First section body")),
+        ),
+        com.example.engine.WordBlock.PageBreak,
+        com.example.engine.WordBlock.Heading(level = 1, text = "Page 2 Title"),
+      )
+    val pages = com.example.ui.screens.paginateWordBlocks(blocks)
+    assertEquals(2, pages.size)
+    assertEquals(2, pages[0].size)
+    assertEquals(1, pages[1].size)
+  }
 }

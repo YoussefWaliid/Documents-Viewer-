@@ -17,6 +17,7 @@ sealed class OfficeContent {
 
   data class PowerPointDeck(
     val slides: List<PptSlide>,
+    val slideAspectRatio: Float = 16f / 9f,
   ) : OfficeContent()
 
   data class PlainText(
@@ -71,6 +72,8 @@ sealed class WordBlock {
   data class Table(
     val rows: List<List<String>>,
   ) : WordBlock()
+
+  data object PageBreak : WordBlock()
 }
 
 data class ExcelCell(

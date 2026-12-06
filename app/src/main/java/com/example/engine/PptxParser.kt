@@ -28,9 +28,16 @@ internal object PptxParser {
       entries["ppt/_rels/presentation.xml.rels"]?.let { parseRelationshipsMap(it, "ppt") }
         ?: emptyMap()
 
-    val (orderedSlidePaths, slideWidthEmu) =
+    val (orderedSlidePaths, slideSize) =
       entries["ppt/presentation.xml"]?.let { parsePresentationMeta(it, presRels) }
-        ?: (emptyList<String>() to 12_192_000L)
+        ?: (emptyList<String>() to (12_192_000L to 6_858_000L))
+    val (slideWidthEmu, slideHeightEmu) = slideSize
+    val slideAspectRatio =
+      if (slideWidthEmu > 0L && slideHeightEmu > 0L) {
+        (slideWidthEmu.toFloat() / slideHeightEmu.toFloat()).coerceIn(1.1f, 2.2f)
+      } else {
+        16f / 9f
+      }
 
     val resolvedPaths =
       orderedSlidePaths.ifEmpty {
@@ -71,15 +78,19 @@ internal object PptxParser {
         }
       }
 
-    return OfficeContent.PowerPointDeck(slides = slides)
+    return OfficeContent.PowerPointDeck(
+      slides = slides,
+      slideAspectRatio = slideAspectRatio,
+    )
   }
 
   private fun parsePresentationMeta(
     bytes: ByteArray,
     presRels: Map<String, String>,
-  ): Pair<List<String>, Long> {
+  ): Pair<List<String>, Pair<Long, Long>> {
     val paths = mutableListOf<String>()
     var slideWidth = 12_192_000L
+    var slideHeight = 6_858_000L
     val parser = newParser(bytes)
     var event = parser.eventType
     while (event != XmlPullParser.END_DOCUMENT) {
@@ -91,13 +102,15 @@ internal object PptxParser {
           }
           "sldSz" -> {
             val cx = attr(parser, "cx").toLongOrNull()
+            val cy = attr(parser, "cy").toLongOrNull()
             if (cx != null && cx > 0L) slideWidth = cx
+            if (cy != null && cy > 0L) slideHeight = cy
           }
         }
       }
       event = parser.next()
     }
-    return paths to slideWidth
+    return paths to (slideWidth to slideHeight)
   }
 
   private fun parseSlideXml(

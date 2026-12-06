@@ -3,7 +3,6 @@ package com.example.ui.screens
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -18,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
@@ -34,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -55,33 +54,25 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.DocSwiftApplication
 import com.example.R
 import com.example.engine.OfficeContent
 import com.example.engine.OfficeXmlUtils
-import com.example.engine.TextAlign as DocTextAlign
-import com.example.engine.WordBlock
 import com.example.model.DocumentItem
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.NightBackground
@@ -109,7 +100,8 @@ fun OfficeViewerScreen(
   var nightMode by remember(initialNightMode) { mutableStateOf(initialNightMode) }
   var showSearch by remember { mutableStateOf(false) }
   var searchQuery by remember { mutableStateOf("") }
-  var pptHorizontalPager by remember { mutableStateOf(true) }
+  var pptHorizontalPager by rememberSaveable { mutableStateOf(true) }
+  var pptLandscapeMode by rememberSaveable { mutableStateOf(false) }
 
   LaunchedEffect(doc.uriString) {
     isLoading = true
@@ -136,92 +128,100 @@ fun OfficeViewerScreen(
     contentWindowInsets = WindowInsets.safeDrawing,
     containerColor = readerBg,
     topBar = {
-      Column {
-        TopAppBar(
-          navigationIcon = {
-            IconButton(onClick = onBack, modifier = Modifier.testTag("office_back_button")) {
-              Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = stringResource(R.string.cd_back),
-              )
-            }
-          },
-          title = {
-            Column {
-              Text(
-                text = doc.name,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              val subtitle =
-                when (val c = content) {
-                  is OfficeContent.WordDocument -> "${c.wordCount} words • DOCX"
-                  is OfficeContent.ExcelWorkbook -> "${c.sheets.size} sheet(s) • XLSX"
-                  is OfficeContent.PowerPointDeck -> "${c.slides.size} slide(s) • PPTX"
-                  is OfficeContent.PlainText -> "${c.lines.size} lines • ${doc.extension.uppercase()}"
-                  is OfficeContent.LegacyFallbackDocument -> "${c.extension} Legacy Preview"
-                  else -> doc.extension.uppercase()
-                }
-              Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-          },
-          actions = {
-            if (content is OfficeContent.PowerPointDeck) {
-              IconButton(onClick = { pptHorizontalPager = !pptHorizontalPager }) {
+      if (!(content is OfficeContent.PowerPointDeck && pptLandscapeMode)) {
+        Column {
+          TopAppBar(
+            navigationIcon = {
+              IconButton(onClick = onBack, modifier = Modifier.testTag("office_back_button")) {
                 Icon(
-                  imageVector = if (pptHorizontalPager) Icons.Filled.SwapVert else Icons.Filled.SwapHoriz,
-                  contentDescription = "Toggle slide layout",
+                  imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                  contentDescription = stringResource(R.string.cd_back),
                 )
               }
-            }
-            IconButton(onClick = { showSearch = !showSearch }) {
-              Icon(
-                imageVector = Icons.Filled.Search,
-                contentDescription = stringResource(R.string.cd_search_in_doc),
-              )
-            }
-            IconButton(onClick = { nightMode = !nightMode }) {
-              Icon(
-                imageVector = if (nightMode) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-                contentDescription = stringResource(R.string.cd_night_mode),
-              )
-            }
-            IconButton(onClick = onShare) {
-              Icon(
-                imageVector = Icons.Filled.Share,
-                contentDescription = stringResource(R.string.action_share),
-              )
-            }
-          },
-        )
-        AnimatedVisibility(visible = showSearch) {
-          OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text("Filter or search inside document…") },
-            singleLine = true,
-            trailingIcon = {
-              IconButton(
-                onClick = {
-                  searchQuery = ""
-                  showSearch = false
-                }
-              ) {
-                Icon(Icons.Filled.Close, contentDescription = "Close search")
+            },
+            title = {
+              Column {
+                Text(
+                  text = doc.name,
+                  style = MaterialTheme.typography.titleMedium,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                val subtitle =
+                  when (val c = content) {
+                    is OfficeContent.WordDocument -> "${c.wordCount} words • DOCX"
+                    is OfficeContent.ExcelWorkbook -> "${c.sheets.size} sheet(s) • XLSX"
+                    is OfficeContent.PowerPointDeck -> "${c.slides.size} slide(s) • PPTX"
+                    is OfficeContent.PlainText -> "${c.lines.size} lines • ${doc.extension.uppercase()}"
+                    is OfficeContent.LegacyFallbackDocument -> "${c.extension} Legacy Preview"
+                    else -> doc.extension.uppercase()
+                  }
+                Text(
+                  text = subtitle,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
               }
             },
-            shape = RoundedCornerShape(12.dp),
-            modifier =
-              Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .testTag("office_search_input"),
+            actions = {
+              if (content is OfficeContent.PowerPointDeck) {
+                IconButton(onClick = { pptLandscapeMode = !pptLandscapeMode }) {
+                  Icon(
+                    imageVector = Icons.Filled.ScreenRotation,
+                    contentDescription = "Landscape presentation mode",
+                  )
+                }
+                IconButton(onClick = { pptHorizontalPager = !pptHorizontalPager }) {
+                  Icon(
+                    imageVector = if (pptHorizontalPager) Icons.Filled.SwapVert else Icons.Filled.SwapHoriz,
+                    contentDescription = "Toggle slide layout",
+                  )
+                }
+              }
+              IconButton(onClick = { showSearch = !showSearch }) {
+                Icon(
+                  imageVector = Icons.Filled.Search,
+                  contentDescription = stringResource(R.string.cd_search_in_doc),
+                )
+              }
+              IconButton(onClick = { nightMode = !nightMode }) {
+                Icon(
+                  imageVector = if (nightMode) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                  contentDescription = stringResource(R.string.cd_night_mode),
+                )
+              }
+              IconButton(onClick = onShare) {
+                Icon(
+                  imageVector = Icons.Filled.Share,
+                  contentDescription = stringResource(R.string.action_share),
+                )
+              }
+            },
           )
+          AnimatedVisibility(visible = showSearch) {
+            OutlinedTextField(
+              value = searchQuery,
+              onValueChange = { searchQuery = it },
+              placeholder = { Text("Filter or search inside document…") },
+              singleLine = true,
+              trailingIcon = {
+                IconButton(
+                  onClick = {
+                    searchQuery = ""
+                    showSearch = false
+                  }
+                ) {
+                  Icon(Icons.Filled.Close, contentDescription = "Close search")
+                }
+              },
+              shape = RoundedCornerShape(12.dp),
+              modifier =
+                Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 16.dp, vertical = 8.dp)
+                  .testTag("office_search_input"),
+            )
+          }
         }
       }
     },
@@ -261,7 +261,9 @@ fun OfficeViewerScreen(
                 surfaceColor = readerSurface,
                 altSurfaceColor = readerAltSurface,
                 textColor = readerText,
+                mutedColor = readerMuted,
                 borderColor = readerBorder,
+                onShare = onShare,
               )
             is OfficeContent.ExcelWorkbook ->
               ExcelReaderView(
@@ -278,6 +280,10 @@ fun OfficeViewerScreen(
               PptReaderView(
                 deck = active,
                 horizontalPager = pptHorizontalPager,
+                isLandscape = pptLandscapeMode,
+                onToggleLandscape = { pptLandscapeMode = !pptLandscapeMode },
+                onToggleNightMode = { nightMode = !nightMode },
+                onShare = onShare,
                 query = searchQuery,
                 nightMode = nightMode,
                 surfaceColor = readerSurface,
@@ -302,156 +308,6 @@ fun OfficeViewerScreen(
                 borderColor = readerBorder,
               )
             null -> Unit
-          }
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun WordReaderView(
-  doc: OfficeContent.WordDocument,
-  query: String,
-  nightMode: Boolean,
-  surfaceColor: Color,
-  altSurfaceColor: Color,
-  textColor: Color,
-  borderColor: Color,
-) {
-  val filteredBlocks =
-    remember(doc.blocks, query) {
-      if (query.isBlank()) doc.blocks
-      else {
-        val q = query.lowercase()
-        doc.blocks.filter { block ->
-          when (block) {
-            is WordBlock.Heading -> block.text.lowercase().contains(q)
-            is WordBlock.Paragraph -> block.runs.joinToString("") { it.text }.lowercase().contains(q)
-            is WordBlock.Table -> block.rows.flatten().any { it.lowercase().contains(q) }
-            is WordBlock.ImageBlock -> true
-          }
-        }
-      }
-    }
-
-  SelectionContainer {
-    LazyColumn(
-      contentPadding = PaddingValues(16.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-      modifier = Modifier.fillMaxSize().widthIn(max = 820.dp),
-    ) {
-      if (filteredBlocks.isEmpty()) {
-        item {
-          Text(
-            text = "No readable text blocks found in this Word document.",
-            style = MaterialTheme.typography.bodyLarge,
-            color = textColor,
-            modifier = Modifier.padding(24.dp),
-          )
-        }
-      }
-      items(filteredBlocks) { block ->
-        when (block) {
-          is WordBlock.Heading -> {
-            val style =
-              when (block.level) {
-                1 -> MaterialTheme.typography.headlineMedium
-                2 -> MaterialTheme.typography.titleLarge
-                else -> MaterialTheme.typography.titleMedium
-              }
-            val align = resolveTextAlign(block.align, block.isRtl)
-            val direction = if (block.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
-            CompositionLocalProvider(LocalLayoutDirection provides direction) {
-              Text(
-                text = block.text,
-                style =
-                  style.copy(
-                    textDirection = if (block.isRtl) TextDirection.Rtl else TextDirection.Content,
-                  ),
-                color = textColor,
-                fontWeight = FontWeight.Bold,
-                textAlign = align,
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-              )
-            }
-          }
-          is WordBlock.Paragraph -> {
-            val annotated =
-              buildAnnotatedString {
-                if (block.isBullet) {
-                  val marker = block.bulletPrefix ?: "•"
-                  withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("$marker  ") }
-                }
-                block.runs.forEach { run ->
-                  val parsedColor =
-                    if (!nightMode && run.colorHex != null) {
-                      runCatching { Color(android.graphics.Color.parseColor("#${run.colorHex}")) }
-                        .getOrNull()
-                    } else null
-                  withStyle(
-                    SpanStyle(
-                      fontWeight = if (run.bold) FontWeight.Bold else FontWeight.Normal,
-                      fontStyle = if (run.italic) FontStyle.Italic else FontStyle.Normal,
-                      textDecoration =
-                        if (run.underline) TextDecoration.Underline else TextDecoration.None,
-                      color = parsedColor ?: Color.Unspecified,
-                    )
-                  ) {
-                    append(run.text)
-                  }
-                }
-              }
-            val direction = if (block.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
-            val indentDp =
-              if (block.isBullet) (10 + block.indentLevel * 14).dp else (block.indentLevel * 14).dp
-            CompositionLocalProvider(LocalLayoutDirection provides direction) {
-              Text(
-                text = annotated,
-                style =
-                  MaterialTheme.typography.bodyLarge.copy(
-                    textDirection = if (block.isRtl) TextDirection.Rtl else TextDirection.Content,
-                  ),
-                color = textColor,
-                textAlign = resolveTextAlign(block.align, block.isRtl),
-                modifier = Modifier.fillMaxWidth().padding(start = indentDp),
-              )
-            }
-          }
-          is WordBlock.ImageBlock -> {
-            if (block.isSmallIcon) {
-              Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-                Image(
-                  bitmap = block.bitmap.asImageBitmap(),
-                  contentDescription = block.description,
-                  contentScale = ContentScale.Fit,
-                  modifier = Modifier.widthIn(max = 88.dp).heightIn(max = 88.dp),
-                )
-              }
-            } else {
-              Card(
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = surfaceColor),
-                border = BorderStroke(1.dp, borderColor),
-                modifier = Modifier.fillMaxWidth(),
-              ) {
-                Image(
-                  bitmap = block.bitmap.asImageBitmap(),
-                  contentDescription = block.description,
-                  contentScale = ContentScale.Fit,
-                  modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).padding(6.dp),
-                )
-              }
-            }
-          }
-          is WordBlock.Table -> {
-            OoxmlTableView(
-              rows = block.rows,
-              surfaceColor = surfaceColor,
-              headerSurfaceColor = altSurfaceColor,
-              textColor = textColor,
-              borderColor = borderColor,
-            )
           }
         }
       }
@@ -514,7 +370,7 @@ internal fun OoxmlTableView(
                   .fillMaxHeight()
                   .border(0.5.dp, borderColor)
                   .padding(horizontal = 10.dp, vertical = 8.dp),
-              contentAlignment = if (cellIsRtl) Alignment.CenterStart else Alignment.CenterStart,
+              contentAlignment = Alignment.CenterStart,
             ) {
               Text(
                 text = cell,
@@ -630,10 +486,3 @@ private fun LegacyFallbackView(
     }
   }
 }
-
-private fun resolveTextAlign(align: DocTextAlign, isRtl: Boolean): TextAlign =
-  when (align) {
-    DocTextAlign.CENTER -> TextAlign.Center
-    DocTextAlign.END -> if (isRtl) TextAlign.Left else TextAlign.Right
-    DocTextAlign.START -> if (isRtl) TextAlign.Right else TextAlign.Start
-  }
