@@ -34,10 +34,19 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Accept Android SDK Licenses & Install API 36.1
+      - name: Accept Android SDK Licenses & Pre-install SDK 36
         run: |
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager "platform-tools" "platforms;android-36.1" "build-tools;36.0.0"
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          mkdir -p "$SDK_DIR/licenses"
+          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n" > "$SDK_DIR/licenses/android-sdk-license"
+          printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n" > "$SDK_DIR/licenses/android-sdk-preview-license"
+
+          SDK_MGR=$(command -v sdkmanager || find "$SDK_DIR" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)
+          if [ -n "$SDK_MGR" ]; then
+            yes | "$SDK_MGR" --licenses >/dev/null 2>&1 || true
+            "$SDK_MGR" "platform-tools" "build-tools;36.0.0" "platforms;android-36.1" || \
+              "$SDK_MGR" "platform-tools" "build-tools;36.0.0" "platforms;android-36" || true
+          fi
 
       - name: Setup Gradle with caching
         uses: gradle/actions/setup-gradle@v4
@@ -95,6 +104,7 @@ jobs:
           ./gradlew assembleRelease \
             --no-daemon \
             --no-configuration-cache \
+            --console=plain \
             --max-workers=2 \
             -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=1024m" \
             -PappVersionCode=${{ steps.meta.outputs.version_code }} \
@@ -108,6 +118,7 @@ jobs:
           ./gradlew assembleDebug \
             --no-daemon \
             --no-configuration-cache \
+            --console=plain \
             --max-workers=2 \
             -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=1024m" \
             -PappVersionCode=${{ steps.meta.outputs.version_code }} \
