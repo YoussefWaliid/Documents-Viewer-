@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">DocSwift</string>
+    <string name="action_open_file">Open file</string>
+    <string name="action_link_folder">Link folder</string>
+    <string name="action_check_updates">Check for updates</string>
+    <string name="action_settings">Settings</string>
+    <string name="action_search">Search</string>
+    <string name="action_share">Share</string>
+    <string name="action_rename">Rename</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_details">File details</string>
+    <string name="action_close">Close</string>
+    <string name="action_update_now">Update Now</string>
+    <string name="action_later">Later</string>
+    <string name="empty_title">No documents scanned yet</string>
+    <string name="empty_subtitle">Open any PDF, Word, Excel, PowerPoint, or text file, or link your Documents or Downloads folder for instant offline indexing.</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_night_mode">Toggle night reading mode</string>
+    <string name="cd_scroll_direction">Toggle scroll direction</string>
+    <string name="cd_search_in_doc">Search inside document</string>
+    <string name="cd_more_actions">More actions</string>
+</resources>
