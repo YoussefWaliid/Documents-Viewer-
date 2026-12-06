@@ -16,11 +16,16 @@ android {
     applicationId = "com.aistudio.docswift.xkpvmr"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0.0"
 
-    // Default GitHub repository for in-app Release auto-updates (owner/repo)
-    buildConfigField("String", "GITHUB_REPO", "\"owner/docswift-android\"")
+    val ciVersionCode = project.findProperty("appVersionCode")?.toString()?.toIntOrNull() ?: 1
+    val ciVersionName = project.findProperty("appVersionName")?.toString() ?: "1.0.0"
+    val ciGithubRepo = project.findProperty("githubRepo")?.toString() ?: "owner/docswift-android"
+
+    versionCode = ciVersionCode
+    versionName = ciVersionName
+
+    // Automatically bound to GitHub repository during CI builds (or configurable in Settings)
+    buildConfigField("String", "GITHUB_REPO", "\"$ciGithubRepo\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
