@@ -64,4 +64,83 @@ class DocSwiftUnitTest {
     assertTrue(pages[0].contains("Quarterly Report"))
     assertTrue(pages[0].contains("2026 Summary"))
   }
+
+  @Test
+  fun xlsxFormatting_cleansFloatNoiseAndAppliesNumFmt() {
+    assertEquals(
+      "429.14",
+      com.example.engine.XlsxParser.formatNumericOrDateCell(
+        raw = "429.13720000000003",
+        formatCode = "#,##0.00",
+        isDate = false,
+      ),
+    )
+    assertEquals(
+      "429.1372",
+      com.example.engine.XlsxParser.formatNumericOrDateCell(
+        raw = "429.13720000000003",
+        formatCode = "",
+        isDate = false,
+      ),
+    )
+    assertEquals(
+      "25.0%",
+      com.example.engine.XlsxParser.formatNumericOrDateCell(
+        raw = "0.25",
+        formatCode = "0.0%",
+        isDate = false,
+      ),
+    )
+    assertEquals(
+      "2023-01-24",
+      com.example.engine.XlsxParser.formatNumericOrDateCell(
+        raw = "44950",
+        formatCode = "yyyy-mm-dd",
+        isDate = true,
+      ),
+    )
+  }
+
+  @Test
+  fun pptxBullets_preventsDoubleMarkersAndRespectsBuNone() {
+    // Text already starting with '=' must not receive an extra bullet
+    assertEquals(
+      null,
+      com.example.engine.PptxParser.parseBulletResolutionForTest(
+        hasBuNone = false,
+        buChar = "•",
+        hasAutoNum = false,
+        level = 0,
+        rawText = "= سمة من صفات الإنسان",
+      ),
+    )
+    // Explicit buNone suppresses bullets
+    assertEquals(
+      null,
+      com.example.engine.PptxParser.parseBulletResolutionForTest(
+        hasBuNone = true,
+        buChar = null,
+        hasAutoNum = false,
+        level = 1,
+        rawText = "Plain paragraph",
+      ),
+    )
+    // Explicit buChar without leading marker adds bullet
+    assertEquals(
+      "•",
+      com.example.engine.PptxParser.parseBulletResolutionForTest(
+        hasBuNone = false,
+        buChar = "\uF076",
+        hasAutoNum = false,
+        level = 0,
+        rawText = "أهمية الاتصال",
+      ),
+    )
+  }
+
+  @Test
+  fun rtlDetection_identifiesArabicAndLatinAccurately() {
+    assertTrue(com.example.engine.OfficeXmlUtils.containsRtlText("كشف أصناف السجاد التركى"))
+    assertTrue(!com.example.engine.OfficeXmlUtils.containsRtlText("Quarterly Report 2026"))
+  }
 }
