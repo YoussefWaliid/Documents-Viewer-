@@ -38,9 +38,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
@@ -92,6 +94,14 @@ import com.example.engine.OfficeXmlUtils
 import com.example.engine.PptSlide
 import com.example.engine.PptSlideElement
 import com.example.engine.TextAlign as DocTextAlign
+import com.example.ui.theme.InkSlate
+import com.example.ui.theme.NightBorder
+import com.example.ui.theme.NightSurface
+import com.example.ui.theme.NightSurfaceElevated
+import com.example.ui.theme.NightTextPrimary
+import com.example.ui.theme.NightTextSecondary
+import com.example.ui.theme.SlateMuted
+import com.example.ui.theme.SurfaceVariantLight
 import kotlin.math.abs
 
 @Composable
@@ -122,7 +132,6 @@ internal fun PptReaderView(
   var panX by remember { mutableFloatStateOf(0f) }
   var panY by remember { mutableFloatStateOf(0f) }
 
-  // Sync device orientation cleanly while Landscape Presentation mode is active
   DisposableEffect(isLandscape) {
     val activity = context.findActivity()
     if (isLandscape) {
@@ -253,7 +262,8 @@ internal fun PptReaderView(
                 if (isLandscape || isSystemLandscape) {
                   Modifier.fillMaxHeight().aspectRatio(deck.slideAspectRatio, matchHeightConstraintsFirst = true)
                 } else {
-                  Modifier.fillMaxWidth().aspectRatio(deck.slideAspectRatio)
+                  // Allow tall lecture slides to expand comfortably in portrait instead of clipping bottom lines
+                  Modifier.fillMaxWidth().heightIn(min = 215.dp)
                 }
               SlideCard(
                 slide = slides[idx],
@@ -262,10 +272,7 @@ internal fun PptReaderView(
                 textScale = 1f,
                 nightMode = nightMode,
                 surfaceColor = surfaceColor,
-                altSurfaceColor = altSurfaceColor,
-                textColor = textColor,
-                mutedColor = mutedColor,
-                borderColor = borderColor,
+                scrollableInternally = true,
                 modifier = frameModifier,
               )
             } else {
@@ -276,10 +283,7 @@ internal fun PptReaderView(
                 textScale = mobileTextScale,
                 nightMode = nightMode,
                 surfaceColor = surfaceColor,
-                altSurfaceColor = altSurfaceColor,
-                textColor = textColor,
-                mutedColor = mutedColor,
-                borderColor = borderColor,
+                scrollableInternally = true,
                 modifier = Modifier.fillMaxSize(),
               )
             }
@@ -287,7 +291,6 @@ internal fun PptReaderView(
         }
       }
 
-      // Slide page counter badge
       AnimatedVisibility(
         visible = showControls,
         enter = fadeIn(),
@@ -301,7 +304,7 @@ internal fun PptReaderView(
           if (isLandscape) {
             Surface(
               shape = CircleShape,
-              color = altSurfaceColor.copy(alpha = 0.9f),
+              color = altSurfaceColor.copy(alpha = 0.92f),
               border = BorderStroke(0.5.dp, borderColor),
             ) {
               Row(verticalAlignment = Alignment.CenterVertically) {
@@ -326,7 +329,7 @@ internal fun PptReaderView(
           }
           Surface(
             shape = CircleShape,
-            color = altSurfaceColor.copy(alpha = 0.9f),
+            color = altSurfaceColor.copy(alpha = 0.92f),
             border = BorderStroke(0.5.dp, borderColor),
           ) {
             Text(
@@ -339,7 +342,6 @@ internal fun PptReaderView(
         }
       }
     } else {
-      // Portrait Vertical Scroll Stack
       LazyColumn(
         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 92.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -362,7 +364,7 @@ internal fun PptReaderView(
         items(slides, key = { it.slideNumber }) { slide ->
           val cardModifier =
             if (isPageLayout) {
-              Modifier.fillMaxWidth().aspectRatio(deck.slideAspectRatio)
+              Modifier.fillMaxWidth().heightIn(min = 215.dp)
             } else {
               Modifier.fillMaxWidth()
             }
@@ -373,17 +375,13 @@ internal fun PptReaderView(
             textScale = mobileTextScale,
             nightMode = nightMode,
             surfaceColor = surfaceColor,
-            altSurfaceColor = altSurfaceColor,
-            textColor = textColor,
-            mutedColor = mutedColor,
-            borderColor = borderColor,
+            scrollableInternally = false,
             modifier = cardModifier,
           )
         }
       }
     }
 
-    // Floating Capsule Toolbar (Slide Canvas <-> Mobile View + Landscape Mode + Scale/Zoom + Share)
     AnimatedVisibility(
       visible = showControls,
       enter = fadeIn(),
@@ -437,107 +435,112 @@ private fun SlideCard(
   textScale: Float,
   nightMode: Boolean,
   surfaceColor: Color,
-  altSurfaceColor: Color,
-  textColor: Color,
-  mutedColor: Color,
-  borderColor: Color,
+  scrollableInternally: Boolean,
   modifier: Modifier = Modifier,
 ) {
-  val basePaper = if (nightMode) surfaceColor else Color.White
+  val basePaper = if (nightMode) NightSurface else Color.White
   val cardContainer =
     remember(slide.bgColorArgb, nightMode, basePaper) {
       val argb = slide.bgColorArgb ?: return@remember basePaper
       val bg = Color(argb)
       if (nightMode) {
-        bg.copy(alpha = 0.14f).compositeOver(basePaper)
+        bg.copy(alpha = 0.16f).compositeOver(basePaper)
       } else {
         bg
       }
     }
 
+  // Always derive high-contrast ink colors from the actual rendered card background
+  val isCardDark = isColorDark(cardContainer)
+  val cardTextColor = if (isCardDark) NightTextPrimary else InkSlate
+  val cardMutedColor = if (isCardDark) NightTextSecondary else SlateMuted
+  val cardAltSurface = if (isCardDark) NightSurfaceElevated else SurfaceVariantLight
+  val cardBorderColor = if (isCardDark) NightBorder else Color(0xFFCBD5E1)
+
   Card(
     shape = RoundedCornerShape(if (isCanvasMode) 10.dp else 18.dp),
     colors = CardDefaults.cardColors(containerColor = cardContainer),
     elevation = CardDefaults.cardElevation(defaultElevation = if (isCanvasMode) 4.dp else 1.dp),
-    border = BorderStroke(1.dp, borderColor),
+    border = BorderStroke(1.dp, cardBorderColor),
     modifier = modifier,
   ) {
     SelectionContainer {
-      LazyColumn(
-        contentPadding = PaddingValues(if (isCanvasMode) 14.dp else 20.dp),
+      val scrollModifier =
+        if (scrollableInternally) Modifier.verticalScroll(rememberScrollState()) else Modifier
+      Column(
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .then(scrollModifier)
+            .padding(if (isCanvasMode) 14.dp else 20.dp),
         verticalArrangement = Arrangement.spacedBy(if (isCanvasMode) 6.dp else 10.dp),
-        modifier = Modifier.fillMaxSize(),
       ) {
-        item {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = RoundedCornerShape(6.dp),
           ) {
+            Text(
+              text = "SLIDE ${slide.slideNumber} / $totalSlides",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onPrimaryContainer,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+          }
+          if (slide.hasAudioClip) {
             Surface(
-              color = MaterialTheme.colorScheme.primaryContainer,
+              color = cardAltSurface,
               shape = RoundedCornerShape(6.dp),
+              border = BorderStroke(0.5.dp, cardBorderColor),
             ) {
-              Text(
-                text = "SLIDE ${slide.slideNumber} / $totalSlides",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+              Row(
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-              )
-            }
-            if (slide.hasAudioClip) {
-              Surface(
-                color = altSurfaceColor,
-                shape = RoundedCornerShape(6.dp),
-                border = BorderStroke(0.5.dp, borderColor),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
               ) {
-                Row(
-                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                  Icon(
-                    imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                    contentDescription = null,
-                    tint = mutedColor,
-                    modifier = Modifier.size(13.dp),
-                  )
-                  Text(
-                    text = "Audio slide",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = mutedColor,
-                  )
-                }
+                Icon(
+                  imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                  contentDescription = null,
+                  tint = cardMutedColor,
+                  modifier = Modifier.size(13.dp),
+                )
+                Text(
+                  text = "Audio slide",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = cardMutedColor,
+                )
               }
             }
           }
         }
 
-        item {
-          val titleRtl = OfficeXmlUtils.containsRtlText(slide.title) || slide.isRtl
-          val titleStyle =
-            if (isCanvasMode) {
-              MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp, lineHeight = 19.sp)
-            } else {
-              MaterialTheme.typography.headlineMedium.copy(
-                fontSize = (22f * textScale).sp,
-                lineHeight = (28f * textScale).sp,
-              )
-            }
-          Text(
-            text = slide.title,
-            style =
-              titleStyle.copy(
-                textDirection = if (titleRtl) TextDirection.Rtl else TextDirection.Content,
-              ),
-            color = textColor,
-            fontWeight = FontWeight.Bold,
-            textAlign = if (titleRtl) TextAlign.Right else TextAlign.Start,
-            modifier = Modifier.fillMaxWidth(),
-          )
-        }
+        val titleRtl = OfficeXmlUtils.containsRtlText(slide.title) || slide.isRtl
+        val titleStyle =
+          if (isCanvasMode) {
+            MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp, lineHeight = 19.sp)
+          } else {
+            MaterialTheme.typography.headlineMedium.copy(
+              fontSize = (22f * textScale).sp,
+              lineHeight = (28f * textScale).sp,
+            )
+          }
+        Text(
+          text = slide.title,
+          style =
+            titleStyle.copy(
+              textDirection = if (titleRtl) TextDirection.Rtl else TextDirection.Content,
+            ),
+          color = cardTextColor,
+          fontWeight = FontWeight.Bold,
+          textAlign = if (titleRtl) TextAlign.Right else TextAlign.Start,
+          modifier = Modifier.fillMaxWidth(),
+        )
 
-        items(slide.elements) { element ->
+        slide.elements.forEach { element ->
           when (element) {
             is PptSlideElement.ImageElement -> {
               Box(
@@ -553,7 +556,7 @@ private fun SlideCard(
                       .fillMaxWidth(element.widthFraction)
                       .heightIn(max = if (isCanvasMode) 150.dp else 260.dp)
                       .clip(RoundedCornerShape(8.dp))
-                      .background(altSurfaceColor.copy(alpha = 0.35f)),
+                      .background(cardAltSurface.copy(alpha = 0.35f)),
                 )
               }
             }
@@ -562,45 +565,43 @@ private fun SlideCard(
                 block = element,
                 isCanvasMode = isCanvasMode,
                 textScale = textScale,
-                nightMode = nightMode,
-                textColor = textColor,
+                cardBgColor = cardContainer,
+                textColor = cardTextColor,
               )
             }
             is PptSlideElement.TableElement -> {
-              OoxmlTableView(
+              OoxmlStringTableView(
                 rows = element.rows,
-                surfaceColor = surfaceColor,
-                headerSurfaceColor = altSurfaceColor,
-                textColor = textColor,
-                borderColor = borderColor,
+                surfaceColor = cardContainer,
+                headerSurfaceColor = cardAltSurface,
+                textColor = cardTextColor,
+                borderColor = cardBorderColor,
               )
             }
           }
         }
 
         if (slide.notes.isNotBlank() && !isCanvasMode) {
-          item {
-            Spacer(modifier = Modifier.height(6.dp))
-            HorizontalDivider(color = borderColor)
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-              text = "SPEAKER NOTES",
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.primary,
-            )
-            val notesRtl = OfficeXmlUtils.containsRtlText(slide.notes)
-            Text(
-              text = slide.notes,
-              style =
-                MaterialTheme.typography.bodyMedium.copy(
-                  fontSize = (13.5f * textScale).sp,
-                  textDirection = if (notesRtl) TextDirection.Rtl else TextDirection.Content,
-                ),
-              textAlign = if (notesRtl) TextAlign.Right else TextAlign.Start,
-              color = mutedColor,
-              modifier = Modifier.fillMaxWidth(),
-            )
-          }
+          Spacer(modifier = Modifier.height(6.dp))
+          HorizontalDivider(color = cardBorderColor)
+          Spacer(modifier = Modifier.height(6.dp))
+          Text(
+            text = "SPEAKER NOTES",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+          )
+          val notesRtl = OfficeXmlUtils.containsRtlText(slide.notes)
+          Text(
+            text = slide.notes,
+            style =
+              MaterialTheme.typography.bodyMedium.copy(
+                fontSize = (13.5f * textScale).sp,
+                textDirection = if (notesRtl) TextDirection.Rtl else TextDirection.Content,
+              ),
+            textAlign = if (notesRtl) TextAlign.Right else TextAlign.Start,
+            color = cardMutedColor,
+            modifier = Modifier.fillMaxWidth(),
+          )
         }
       }
     }
@@ -612,7 +613,7 @@ private fun SlideTextBlock(
   block: PptSlideElement.TextBlock,
   isCanvasMode: Boolean,
   textScale: Float,
-  nightMode: Boolean,
+  cardBgColor: Color,
   textColor: Color,
 ) {
   val indent = (block.level * (if (isCanvasMode) 9 else 14)).dp
@@ -625,18 +626,14 @@ private fun SlideTextBlock(
         }
       }
       block.runs.forEach { run ->
-        val parsedColor =
-          if (!nightMode && run.colorHex != null) {
-            runCatching { Color(android.graphics.Color.parseColor("#${run.colorHex}")) }
-              .getOrNull()
-          } else null
+        val safeRunColor = resolveContrastSafeRunColor(run.colorHex, cardBgColor)
         withStyle(
           SpanStyle(
             fontWeight = if (run.bold) FontWeight.Bold else FontWeight.Normal,
             fontStyle = if (run.italic) FontStyle.Italic else FontStyle.Normal,
             textDecoration =
               if (run.underline) TextDecoration.Underline else TextDecoration.None,
-            color = parsedColor ?: Color.Unspecified,
+            color = safeRunColor ?: Color.Unspecified,
           )
         ) {
           append(run.text)

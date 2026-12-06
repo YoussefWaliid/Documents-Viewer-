@@ -160,4 +160,71 @@ class DocSwiftUnitTest {
     assertEquals(2, pages[0].size)
     assertEquals(1, pages[1].size)
   }
+
+  @Test
+  fun officeEditSaver_patchesDocxParagraphsTablesAndAppendedText() {
+    val sampleDocXml =
+      """
+      <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+      <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:body>
+          <w:p><w:r><w:t>Original Heading</w:t></w:r></w:p>
+          <w:tbl>
+            <w:tr>
+              <w:tc><w:p><w:r><w:t>1.</w:t></w:r></w:p></w:tc>
+              <w:tc><w:p><w:r><w:t>Old Question</w:t></w:r></w:p></w:tc>
+            </w:tr>
+          </w:tbl>
+          <w:sectPr/>
+        </w:body>
+      </w:document>
+      """
+        .trimIndent()
+        .toByteArray(Charsets.UTF_8)
+
+    val patched =
+      com.example.engine.OfficeEditSaver.patchDocxDocumentXml(
+        docBytes = sampleDocXml,
+        blockEdits = mapOf("p:0" to "Updated Heading"),
+        tableCellEdits = mapOf(Triple(0, 0, 1) to "Updated Question"),
+        appendedParagraphs = listOf("ملاحظة جديدة"),
+      )
+
+    val resultText = patched.toString(Charsets.UTF_8)
+    assertTrue(resultText.contains("Updated Heading"))
+    assertTrue(resultText.contains("Updated Question"))
+    assertTrue(resultText.contains("ملاحظة جديدة"))
+    assertTrue(!resultText.contains("Original Heading"))
+    assertTrue(!resultText.contains("Old Question"))
+    assertTrue(resultText.indexOf("ملاحظة جديدة") < resultText.indexOf("sectPr"))
+  }
+
+  @Test
+  fun officeEditSaver_patchesXlsxNumericAndArabicInlineCells() {
+    val sampleSheetXml =
+      """
+      <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+      <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+        <sheetData>
+          <row r="3">
+            <c r="A3"><v>1</v></c>
+            <c r="B3" t="s"><v>0</v></c>
+          </row>
+        </sheetData>
+      </worksheet>
+      """
+        .trimIndent()
+        .toByteArray(Charsets.UTF_8)
+
+    val patched =
+      com.example.engine.OfficeEditSaver.patchXlsxWorksheetXml(
+        sheetBytes = sampleSheetXml,
+        cellEdits = mapOf((3 to 0) to "42", (3 to 1) to "صنف محدث"),
+      )
+
+    val resultText = patched.toString(Charsets.UTF_8)
+    assertTrue(resultText.contains("<v>42</v>"))
+    assertTrue(resultText.contains("inlineStr"))
+    assertTrue(resultText.contains("صنف محدث"))
+  }
 }

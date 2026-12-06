@@ -67,7 +67,7 @@ internal object XlsxParser {
     val sheets =
       sheetMeta.mapNotNull { (title, path) ->
         val bytes = entries[path] ?: return@mapNotNull null
-        parseWorksheet(title, bytes, sharedStrings, xfStyles)
+        parseWorksheet(title, bytes, sharedStrings, xfStyles, zipPath = path)
       }
 
     return OfficeContent.ExcelWorkbook(sheets = sheets)
@@ -288,6 +288,7 @@ internal object XlsxParser {
     bytes: ByteArray,
     sharedStrings: List<String>,
     xfStyles: List<ExcelXfStyle> = emptyList(),
+    zipPath: String = "",
   ): ExcelSheet {
     val rowsSparse = mutableListOf<Pair<Int, MutableMap<Int, ParsedCellData>>>()
     val explicitColWidths = mutableMapOf<Int, Int>()
@@ -483,6 +484,7 @@ internal object XlsxParser {
       rows = denseRows,
       maxCols = colCount,
       isRtl = isSheetRtl,
+      zipPath = zipPath,
     )
   }
 

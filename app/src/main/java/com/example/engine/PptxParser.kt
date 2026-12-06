@@ -556,23 +556,30 @@ internal object PptxParser {
     val lines = mutableListOf<String>()
     val parser = newParser(bytes)
     var inP = false
+    var inSldNumShape = false
     var sb = StringBuilder()
     var event = parser.eventType
     while (event != XmlPullParser.END_DOCUMENT) {
       val name = parser.name?.substringAfter(':') ?: ""
       when (event) {
         XmlPullParser.START_TAG -> {
-          if (name == "p") {
-            inP = true
-            sb = StringBuilder()
-          } else if (inP && name == "t") {
-            sb.append(parser.nextText())
+          when {
+            name == "sp" -> inSldNumShape = false
+            name == "ph" && attr(parser, "type") == "sldNum" -> inSldNumShape = true
+            name == "p" && !inSldNumShape -> {
+              inP = true
+              sb = StringBuilder()
+            }
+            inP && name == "t" -> sb.append(parser.nextText())
           }
         }
         XmlPullParser.END_TAG -> {
-          if (name == "p" && inP) {
+          if (name == "sp") inSldNumShape = false
+          else if (name == "p" && inP) {
             val txt = sb.toString().trim()
-            if (txt.isNotEmpty() && txt.toIntOrNull() == null) lines.add(txt)
+            if (txt.isNotEmpty() && txt.toIntOrNull() == null && !Regex("^[\\d.#\\s]+$").matches(txt)) {
+              lines.add(txt)
+            }
             inP = false
           }
         }

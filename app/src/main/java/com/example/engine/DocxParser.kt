@@ -52,11 +52,16 @@ internal object DocxParser {
     var skipDepth = 0
     var vanishInRun = false
 
+    var paraCounter = 0
+    var tableCounter = 0
+
     var tableDepth = 0
     var inTableRow = false
     var inTableCell = false
-    val tableRows = mutableListOf<MutableList<String>>()
-    var currentRow = mutableListOf<String>()
+    var inTcPr = false
+    var currentCellGridSpan = 1
+    val tableRows = mutableListOf<MutableList<WordTableCell>>()
+    var currentRow = mutableListOf<WordTableCell>()
     var currentCellText = StringBuilder()
 
     var paraDepth = 0
@@ -70,6 +75,7 @@ internal object DocxParser {
     var currentIlvl = 0
     var currentAlign = TextAlign.START
     var currentBidi = false
+    var currentParaIndex = -1
     val currentRuns = mutableListOf<StyledRun>()
 
     var runText = StringBuilder()
@@ -98,12 +104,18 @@ internal object DocxParser {
               }
               "tc" -> if (tableDepth == 1 && inTableRow) {
                 inTableCell = true
+                currentCellGridSpan = 1
                 currentCellText = StringBuilder()
+              }
+              "tcPr" -> if (tableDepth == 1 && inTableCell) inTcPr = true
+              "gridSpan" -> if (inTcPr) {
+                currentCellGridSpan = attr(parser, "val").toIntOrNull()?.coerceAtLeast(1) ?: 1
               }
               "p" -> {
                 if (tableDepth == 0) {
                   paraDepth++
                   if (paraDepth == 1) {
+                    currentParaIndex = paraCounter++
                     currentStyleId = ""
                     currentOutlineLevel = null
                     currentNumId = ""
@@ -171,7 +183,7 @@ internal object DocxParser {
               }
               "color" -> if (inRunProps) {
                 val hex = attr(parser, "val")
-                if (hex.length == 6 && !hex.equals("auto", ignoreCase = true) && hex != "000000") {
+                if (hex.length == 6 && !hex.equals("auto", ignoreCase = true)) {
                   runColor = hex
                 }
               }
@@ -219,6 +231,7 @@ internal object DocxParser {
             if (skipDepth > 0) skipDepth--
           } else if (skipDepth == 0) {
             when (name) {
+              "tcPr" -> inTcPr = false
               "rPr" -> inRunProps = false
               "pPr" -> inParaProps = false
               "r" -> {
@@ -253,6 +266,7 @@ internal object DocxParser {
                         currentOutlineLevel?.takeIf { it in 1..3 }
                           ?: headingStyleLevels[currentStyleId]
                           ?: inferHeadingFromStyleName(currentStyleId)
+                      val editId = "p:$currentParaIndex"
                       if (headingLevel > 0) {
                         blocks.add(
                           WordBlock.Heading(
@@ -260,6 +274,7 @@ internal object DocxParser {
                             text = fullText,
                             align = currentAlign,
                             isRtl = isRtl,
+                            editId = editId,
                           )
                         )
                       } else {
@@ -286,6 +301,7 @@ internal object DocxParser {
                             indentLevel = currentIlvl,
                             align = currentAlign,
                             isRtl = isRtl,
+                            editId = editId,
                           )
                         )
                       }
@@ -295,19 +311,26 @@ internal object DocxParser {
                 }
               }
               "tc" -> if (tableDepth == 1 && inTableCell) {
-                currentRow.add(currentCellText.toString().trim())
+                val cellText = currentCellText.toString().trim()
+                if (cellText.isNotEmpty()) {
+                  totalWords += cellText.split(Regex("\\s+")).count { it.isNotBlank() }
+                }
+                currentRow.add(WordTableCell(text = cellText, colSpan = currentCellGridSpan))
                 inTableCell = false
               }
               "tr" -> if (tableDepth == 1 && inTableRow) {
-                if (currentRow.any { it.isNotBlank() }) {
+                if (currentRow.any { it.text.isNotBlank() }) {
                   tableRows.add(currentRow.toMutableList())
                 }
                 inTableRow = false
               }
               "tbl" -> {
                 if (tableDepth > 0) tableDepth--
-                if (tableDepth == 0 && tableRows.isNotEmpty()) {
-                  blocks.add(WordBlock.Table(tableRows.toList()))
+                if (tableDepth == 0) {
+                  val tIdx = tableCounter++
+                  if (tableRows.isNotEmpty()) {
+                    blocks.add(WordBlock.Table(rows = tableRows.toList(), tableIndex = tIdx))
+                  }
                 }
               }
             }

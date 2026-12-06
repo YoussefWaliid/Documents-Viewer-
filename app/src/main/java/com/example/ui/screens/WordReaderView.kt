@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroidSize
@@ -33,20 +34,27 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.outlined.ZoomOutMap
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -57,6 +65,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -77,16 +86,42 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.engine.OfficeContent
+import com.example.engine.OfficeXmlUtils
+import com.example.engine.StyledRun
 import com.example.engine.TextAlign as DocTextAlign
 import com.example.engine.WordBlock
+import com.example.ui.theme.InkSlate
+import com.example.ui.theme.NightBorder
+import com.example.ui.theme.NightSurface
+import com.example.ui.theme.NightSurfaceElevated
+import com.example.ui.theme.NightTextPrimary
+import com.example.ui.theme.NightTextSecondary
+import com.example.ui.theme.SlateMuted
+import com.example.ui.theme.SurfaceVariantLight
 import kotlin.math.abs
 import kotlin.math.ceil
+
+private sealed class WordEditTarget {
+  data class ParagraphOrHeading(val editId: String, val label: String) : WordEditTarget()
+  data class TableCell(val tableIndex: Int, val rowIdx: Int, val colIdx: Int) : WordEditTarget()
+  data class AppendedParagraph(val appendIdx: Int) : WordEditTarget()
+  data object NewParagraph : WordEditTarget()
+}
 
 @Composable
 internal fun WordReaderView(
   doc: OfficeContent.WordDocument,
   query: String,
   nightMode: Boolean,
+  isEditMode: Boolean,
+  canEdit: Boolean,
+  blockEdits: Map<String, String>,
+  tableCellEdits: Map<Triple<Int, Int, Int>, String>,
+  appendedParagraphs: List<String>,
+  onEditBlock: (editId: String, newText: String) -> Unit,
+  onEditTableCell: (tableIndex: Int, rowIdx: Int, colIdx: Int, newText: String) -> Unit,
+  onAddParagraph: (newText: String) -> Unit,
+  onUpdateAppendedParagraph: (index: Int, newText: String) -> Unit,
   surfaceColor: Color,
   altSurfaceColor: Color,
   textColor: Color,
@@ -98,22 +133,65 @@ internal fun WordReaderView(
   var mobileTextScale by rememberSaveable { mutableFloatStateOf(1.0f) }
   var showFloatingBar by remember { mutableStateOf(true) }
 
-  // Pinch-to-zoom & pan state for Page Layout mode
   var zoomScale by remember { mutableFloatStateOf(1f) }
   var panX by remember { mutableFloatStateOf(0f) }
   var panY by remember { mutableFloatStateOf(0f) }
 
+  var activeEditTarget by remember { mutableStateOf<WordEditTarget?>(null) }
+  var editTextBuffer by remember { mutableStateOf("") }
+
+  val effectiveBlocks =
+    remember(doc.blocks, blockEdits, appendedParagraphs) {
+      val base =
+        doc.blocks.map { block ->
+          when (block) {
+            is WordBlock.Heading -> {
+              val edited = blockEdits[block.editId]
+              if (edited != null) {
+                block.copy(text = edited, isRtl = block.isRtl || OfficeXmlUtils.containsRtlText(edited))
+              } else block
+            }
+            is WordBlock.Paragraph -> {
+              val edited = blockEdits[block.editId]
+              if (edited != null) {
+                val baseStyle = block.runs.firstOrNull() ?: StyledRun("")
+                block.copy(
+                  runs = listOf(baseStyle.copy(text = edited)),
+                  isRtl = block.isRtl || OfficeXmlUtils.containsRtlText(edited),
+                )
+              } else block
+            }
+            else -> block
+          }
+        }
+      val extra =
+        appendedParagraphs.mapIndexed { idx, txt ->
+          WordBlock.Paragraph(
+            runs = listOf(StyledRun(txt)),
+            isRtl = OfficeXmlUtils.containsRtlText(txt),
+            editId = "append:$idx",
+          )
+        }
+      base + extra
+    }
+
   val filteredBlocks =
-    remember(doc.blocks, query) {
+    remember(effectiveBlocks, query, tableCellEdits) {
       if (query.isBlank()) {
-        doc.blocks
+        effectiveBlocks
       } else {
         val q = query.lowercase()
-        doc.blocks.filter { block ->
+        effectiveBlocks.filter { block ->
           when (block) {
             is WordBlock.Heading -> block.text.lowercase().contains(q)
             is WordBlock.Paragraph -> block.runs.joinToString("") { it.text }.lowercase().contains(q)
-            is WordBlock.Table -> block.rows.flatten().any { it.lowercase().contains(q) }
+            is WordBlock.Table ->
+              block.rows.withIndex().any { (rIdx, row) ->
+                row.withIndex().any { (cIdx, cell) ->
+                  val text = tableCellEdits[Triple(block.tableIndex, rIdx, cIdx)] ?: cell.text
+                  text.lowercase().contains(q)
+                }
+              }
             is WordBlock.ImageBlock -> true
             is WordBlock.PageBreak -> false
           }
@@ -126,150 +204,257 @@ internal fun WordReaderView(
       if (isPageLayout) paginateWordBlocks(filteredBlocks) else emptyList()
     }
 
-  Box(modifier = Modifier.fillMaxSize()) {
-    if (isPageLayout) {
-      // Print / Page Layout Mode (authentic A4 scaled pages with pinch-to-zoom)
-      val pageBackdrop = if (nightMode) Color(0xFF0A0E17) else Color(0xFFE2E8F0)
-      val paperSurface = if (nightMode) Color(0xFF131823) else Color.White
+  fun openBlockEditor(block: WordBlock) {
+    if (!isEditMode || !canEdit) return
+    when (block) {
+      is WordBlock.Heading -> {
+        if (block.editId.isNotEmpty()) {
+          activeEditTarget = WordEditTarget.ParagraphOrHeading(block.editId, "Edit Heading")
+          editTextBuffer = block.text
+        }
+      }
+      is WordBlock.Paragraph -> {
+        if (block.editId.startsWith("append:")) {
+          val idx = block.editId.removePrefix("append:").toIntOrNull() ?: return
+          activeEditTarget = WordEditTarget.AppendedParagraph(idx)
+          editTextBuffer = block.runs.joinToString("") { it.text }
+        } else if (block.editId.isNotEmpty()) {
+          activeEditTarget = WordEditTarget.ParagraphOrHeading(block.editId, "Edit Paragraph")
+          editTextBuffer = block.runs.joinToString("") { it.text }
+        }
+      }
+      else -> Unit
+    }
+  }
 
-      Box(
-        modifier =
-          Modifier
-            .fillMaxSize()
-            .background(pageBackdrop)
-            .pointerInput(Unit) {
-              detectTapGestures(
-                onTap = { showFloatingBar = !showFloatingBar },
-                onDoubleTap = {
-                  if (zoomScale > 1.1f) {
-                    zoomScale = 1f
-                    panX = 0f
-                    panY = 0f
-                  } else {
-                    zoomScale = 2.0f
-                  }
-                },
-              )
-            }
-            .pointerInput(Unit) {
-              awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false)
-                var isZooming = false
-                do {
-                  val event = awaitPointerEvent()
-                  val pointerCount = event.changes.count { it.pressed }
-                  if (pointerCount >= 2 || zoomScale > 1.05f) {
-                    val zoomChange = event.calculateZoom()
-                    val panChange = event.calculatePan()
-                    if (
-                      pointerCount >= 2 &&
-                        (abs(zoomChange - 1f) > 0.01f || event.calculateCentroidSize() > 0f)
-                    ) {
-                      isZooming = true
-                    }
-                    if (isZooming || zoomScale > 1.05f) {
-                      val newScale = (zoomScale * zoomChange).coerceIn(1f, 3.5f)
-                      val maxOffsetX = (size.width * (newScale - 1f)) / 2f
-                      val maxOffsetY = (size.height * (newScale - 1f)) / 2f
-                      zoomScale = newScale
-                      if (newScale <= 1.02f) {
-                        panX = 0f
-                        panY = 0f
-                      } else {
-                        panX = (panX + panChange.x).coerceIn(-maxOffsetX, maxOffsetX)
-                        panY = (panY + panChange.y).coerceIn(-maxOffsetY, maxOffsetY)
-                      }
-                      event.changes.forEach { change ->
-                        if (change.positionChanged()) change.consume()
-                      }
-                    }
-                  }
-                } while (event.changes.any { it.pressed })
-              }
-            },
-        contentAlignment = Alignment.TopCenter,
-      ) {
-        if (pages.isEmpty()) {
-          Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(
-              text = "No readable content found in this Word document.",
-              style = MaterialTheme.typography.bodyLarge,
-              color = textColor,
-              modifier = Modifier.padding(24.dp),
-            )
-          }
-        } else {
-          LazyColumn(
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 92.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            userScrollEnabled = zoomScale <= 1.05f,
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier =
-              Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                  scaleX = zoomScale
-                  scaleY = zoomScale
-                  translationX = panX
-                  translationY = panY
-                },
+  Box(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxSize()) {
+      if (isEditMode && canEdit) {
+        Surface(
+          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            itemsIndexed(pages) { pageIdx, pageBlocks ->
-              WordPrintPageCard(
-                pageBlocks = pageBlocks,
-                pageNumber = pageIdx + 1,
-                totalPages = pages.size,
-                nightMode = nightMode,
-                paperColor = paperSurface,
-                altSurfaceColor = altSurfaceColor,
-                textColor = textColor,
-                mutedColor = mutedColor,
-                borderColor = borderColor,
-              )
-            }
+            Icon(
+              imageVector = Icons.Filled.Edit,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onPrimaryContainer,
+              modifier = Modifier.size(16.dp),
+            )
+            Text(
+              text = "Edit Mode active — tap any paragraph, heading, or table cell to edit",
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
           }
         }
       }
-    } else {
-      // Mobile Reflow Mode (comfortable full-width reading)
-      SelectionContainer {
-        LazyColumn(
-          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 92.dp),
-          verticalArrangement = Arrangement.spacedBy(12.dp),
-          modifier =
-            Modifier
-              .fillMaxSize()
-              .widthIn(max = 820.dp)
-              .align(Alignment.TopCenter),
-        ) {
-          val nonBreakBlocks = filteredBlocks.filterNot { it is WordBlock.PageBreak }
-          if (nonBreakBlocks.isEmpty()) {
-            item {
-              Text(
-                text = "No readable text blocks found in this Word document.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = textColor,
-                modifier = Modifier.padding(24.dp),
-              )
+
+      Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        if (isPageLayout) {
+          // Print / Page Layout Mode with strict paper-matched contrast
+          val pageBackdrop = if (nightMode) Color(0xFF0A0E17) else Color(0xFFE2E8F0)
+          val paperSurface = if (nightMode) NightSurface else Color.White
+          val isPaperDark = isColorDark(paperSurface)
+          val paperText = if (isPaperDark) NightTextPrimary else InkSlate
+          val paperMuted = if (isPaperDark) NightTextSecondary else SlateMuted
+          val paperAlt = if (isPaperDark) NightSurfaceElevated else SurfaceVariantLight
+          val paperBorder = if (isPaperDark) NightBorder else Color(0xFFCBD5E1)
+
+          Box(
+            modifier =
+              Modifier
+                .fillMaxSize()
+                .background(pageBackdrop)
+                .pointerInput(Unit) {
+                  detectTapGestures(
+                    onTap = { if (!isEditMode) showFloatingBar = !showFloatingBar },
+                    onDoubleTap = {
+                      if (zoomScale > 1.1f) {
+                        zoomScale = 1f
+                        panX = 0f
+                        panY = 0f
+                      } else {
+                        zoomScale = 2.0f
+                      }
+                    },
+                  )
+                }
+                .pointerInput(Unit) {
+                  awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    var isZooming = false
+                    do {
+                      val event = awaitPointerEvent()
+                      val pointerCount = event.changes.count { it.pressed }
+                      if (pointerCount >= 2 || zoomScale > 1.05f) {
+                        val zoomChange = event.calculateZoom()
+                        val panChange = event.calculatePan()
+                        if (
+                          pointerCount >= 2 &&
+                            (abs(zoomChange - 1f) > 0.01f || event.calculateCentroidSize() > 0f)
+                        ) {
+                          isZooming = true
+                        }
+                        if (isZooming || zoomScale > 1.05f) {
+                          val newScale = (zoomScale * zoomChange).coerceIn(1f, 3.5f)
+                          val maxOffsetX = (size.width * (newScale - 1f)) / 2f
+                          val maxOffsetY = (size.height * (newScale - 1f)) / 2f
+                          zoomScale = newScale
+                          if (newScale <= 1.02f) {
+                            panX = 0f
+                            panY = 0f
+                          } else {
+                            panX = (panX + panChange.x).coerceIn(-maxOffsetX, maxOffsetX)
+                            panY = (panY + panChange.y).coerceIn(-maxOffsetY, maxOffsetY)
+                          }
+                          event.changes.forEach { change ->
+                            if (change.positionChanged()) change.consume()
+                          }
+                        }
+                      }
+                    } while (event.changes.any { it.pressed })
+                  }
+                },
+            contentAlignment = Alignment.TopCenter,
+          ) {
+            if (pages.isEmpty()) {
+              Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                  text = "No readable content found in this Word document.",
+                  style = MaterialTheme.typography.bodyLarge,
+                  color = textColor,
+                  modifier = Modifier.padding(24.dp),
+                )
+              }
+            } else {
+              LazyColumn(
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 92.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                userScrollEnabled = zoomScale <= 1.05f,
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier =
+                  Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                      scaleX = zoomScale
+                      scaleY = zoomScale
+                      translationX = panX
+                      translationY = panY
+                    },
+              ) {
+                itemsIndexed(pages) { pageIdx, pageBlocks ->
+                  WordPrintPageCard(
+                    pageBlocks = pageBlocks,
+                    pageNumber = pageIdx + 1,
+                    totalPages = pages.size,
+                    isEditMode = isEditMode && canEdit,
+                    blockEdits = blockEdits,
+                    tableCellEdits = tableCellEdits,
+                    onBlockClick = ::openBlockEditor,
+                    onTableCellClick = { tableIndex, rIdx, cIdx, current ->
+                      activeEditTarget = WordEditTarget.TableCell(tableIndex, rIdx, cIdx)
+                      editTextBuffer = current
+                    },
+                    paperColor = paperSurface,
+                    altSurfaceColor = paperAlt,
+                    textColor = paperText,
+                    mutedColor = paperMuted,
+                    borderColor = paperBorder,
+                  )
+                }
+                if (isEditMode && canEdit) {
+                  item {
+                    OutlinedButton(
+                      onClick = {
+                        activeEditTarget = WordEditTarget.NewParagraph
+                        editTextBuffer = ""
+                      },
+                      modifier = Modifier.testTag("word_add_paragraph_button"),
+                    ) {
+                      Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                      Spacer(modifier = Modifier.size(6.dp))
+                      Text("Add Paragraph")
+                    }
+                  }
+                }
+              }
             }
           }
-          items(nonBreakBlocks) { block ->
-            RenderWordBlock(
-              block = block,
-              compactPageMode = false,
-              textScale = mobileTextScale,
-              nightMode = nightMode,
-              surfaceColor = surfaceColor,
-              altSurfaceColor = altSurfaceColor,
-              textColor = textColor,
-              borderColor = borderColor,
-            )
+        } else {
+          // Mobile Reflow Mode
+          val mobileBody =
+            LazyColumn(
+              contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 92.dp),
+              verticalArrangement = Arrangement.spacedBy(12.dp),
+              modifier =
+                Modifier
+                  .fillMaxSize()
+                  .widthIn(max = 820.dp)
+                  .align(Alignment.TopCenter),
+            ) {
+              val nonBreakBlocks = filteredBlocks.filterNot { it is WordBlock.PageBreak }
+              if (nonBreakBlocks.isEmpty()) {
+                item {
+                  Text(
+                    text = "No readable text blocks found in this Word document.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = textColor,
+                    modifier = Modifier.padding(24.dp),
+                  )
+                }
+              }
+              items(nonBreakBlocks) { block ->
+                RenderWordBlock(
+                  block = block,
+                  compactPageMode = false,
+                  textScale = mobileTextScale,
+                  isEditMode = isEditMode && canEdit,
+                  isEdited = isBlockEdited(block, blockEdits),
+                  tableCellEdits = tableCellEdits,
+                  onBlockClick = { openBlockEditor(block) },
+                  onTableCellClick = { tableIndex, rIdx, cIdx, current ->
+                    activeEditTarget = WordEditTarget.TableCell(tableIndex, rIdx, cIdx)
+                    editTextBuffer = current
+                  },
+                  surfaceColor = surfaceColor,
+                  altSurfaceColor = altSurfaceColor,
+                  textColor = textColor,
+                  borderColor = borderColor,
+                )
+              }
+              if (isEditMode && canEdit) {
+                item {
+                  OutlinedButton(
+                    onClick = {
+                      activeEditTarget = WordEditTarget.NewParagraph
+                      editTextBuffer = ""
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("word_add_paragraph_button"),
+                  ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text("Add Paragraph")
+                  }
+                }
+              }
+            }
+
+          if (isEditMode && canEdit) {
+            mobileBody
+          } else {
+            SelectionContainer {
+              mobileBody
+            }
           }
         }
       }
     }
 
-    // Floating Capsule Toolbar (Page Layout <-> Mobile Reflow + Text Scale/Zoom + Share)
     AnimatedVisibility(
       visible = showFloatingBar,
       enter = fadeIn(),
@@ -308,14 +493,80 @@ internal fun WordReaderView(
       )
     }
   }
+
+  val target = activeEditTarget
+  if (target != null) {
+    val title =
+      when (target) {
+        is WordEditTarget.ParagraphOrHeading -> target.label
+        is WordEditTarget.TableCell -> "Edit Table Cell"
+        is WordEditTarget.AppendedParagraph -> "Edit Added Paragraph"
+        WordEditTarget.NewParagraph -> "Add New Paragraph"
+      }
+    val inputRtl = OfficeXmlUtils.containsRtlText(editTextBuffer)
+    AlertDialog(
+      onDismissRequest = { activeEditTarget = null },
+      title = { Text(title) },
+      text = {
+        OutlinedTextField(
+          value = editTextBuffer,
+          onValueChange = { editTextBuffer = it },
+          label = { Text("Content") },
+          textStyle =
+            MaterialTheme.typography.bodyLarge.copy(
+              textDirection = if (inputRtl) TextDirection.Rtl else TextDirection.Content,
+            ),
+          minLines = 3,
+          maxLines = 10,
+          modifier = Modifier.fillMaxWidth().testTag("word_editor_input"),
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            when (target) {
+              is WordEditTarget.ParagraphOrHeading -> onEditBlock(target.editId, editTextBuffer)
+              is WordEditTarget.TableCell ->
+                onEditTableCell(target.tableIndex, target.rowIdx, target.colIdx, editTextBuffer)
+              is WordEditTarget.AppendedParagraph ->
+                onUpdateAppendedParagraph(target.appendIdx, editTextBuffer)
+              WordEditTarget.NewParagraph -> {
+                if (editTextBuffer.isNotBlank()) onAddParagraph(editTextBuffer)
+              }
+            }
+            activeEditTarget = null
+          },
+          modifier = Modifier.testTag("word_editor_apply_button"),
+        ) {
+          Text("Apply")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { activeEditTarget = null }) {
+          Text("Cancel")
+        }
+      },
+    )
+  }
 }
+
+private fun isBlockEdited(block: WordBlock, blockEdits: Map<String, String>): Boolean =
+  when (block) {
+    is WordBlock.Heading -> block.editId in blockEdits
+    is WordBlock.Paragraph -> block.editId.startsWith("append:") || block.editId in blockEdits
+    else -> false
+  }
 
 @Composable
 private fun WordPrintPageCard(
   pageBlocks: List<WordBlock>,
   pageNumber: Int,
   totalPages: Int,
-  nightMode: Boolean,
+  isEditMode: Boolean,
+  blockEdits: Map<String, String>,
+  tableCellEdits: Map<Triple<Int, Int, Int>, String>,
+  onBlockClick: (WordBlock) -> Unit,
+  onTableCellClick: (tableIndex: Int, rowIdx: Int, colIdx: Int, currentText: String) -> Unit,
   paperColor: Color,
   altSurfaceColor: Color,
   textColor: Color,
@@ -330,7 +581,7 @@ private fun WordPrintPageCard(
     modifier = Modifier.fillMaxWidth().widthIn(max = 680.dp).heightIn(min = 500.dp),
   ) {
     Column(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
       verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
       pageBlocks.forEach { block ->
@@ -338,7 +589,11 @@ private fun WordPrintPageCard(
           block = block,
           compactPageMode = true,
           textScale = 1f,
-          nightMode = nightMode,
+          isEditMode = isEditMode,
+          isEdited = isBlockEdited(block, blockEdits),
+          tableCellEdits = tableCellEdits,
+          onBlockClick = { onBlockClick(block) },
+          onTableCellClick = onTableCellClick,
           surfaceColor = paperColor,
           altSurfaceColor = altSurfaceColor,
           textColor = textColor,
@@ -346,7 +601,7 @@ private fun WordPrintPageCard(
         )
       }
       Spacer(modifier = Modifier.height(10.dp))
-      HorizontalDivider(color = borderColor.copy(alpha = 0.45f))
+      HorizontalDivider(color = borderColor.copy(alpha = 0.55f))
       Text(
         text = "Page $pageNumber of $totalPages",
         style = MaterialTheme.typography.labelSmall,
@@ -363,12 +618,30 @@ private fun RenderWordBlock(
   block: WordBlock,
   compactPageMode: Boolean,
   textScale: Float,
-  nightMode: Boolean,
+  isEditMode: Boolean,
+  isEdited: Boolean,
+  tableCellEdits: Map<Triple<Int, Int, Int>, String>,
+  onBlockClick: () -> Unit,
+  onTableCellClick: (tableIndex: Int, rowIdx: Int, colIdx: Int, currentText: String) -> Unit,
   surfaceColor: Color,
   altSurfaceColor: Color,
   textColor: Color,
   borderColor: Color,
 ) {
+  val editHighlightModifier =
+    if (isEditMode && (block is WordBlock.Heading || block is WordBlock.Paragraph)) {
+      Modifier
+        .clip(RoundedCornerShape(6.dp))
+        .background(
+          if (isEdited) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+          else altSurfaceColor.copy(alpha = 0.35f)
+        )
+        .clickable(onClick = onBlockClick)
+        .padding(horizontal = 6.dp, vertical = 4.dp)
+    } else {
+      Modifier
+    }
+
   when (block) {
     is WordBlock.PageBreak -> Unit
     is WordBlock.Heading -> {
@@ -398,7 +671,11 @@ private fun RenderWordBlock(
           color = textColor,
           fontWeight = FontWeight.Bold,
           textAlign = align,
-          modifier = Modifier.fillMaxWidth().padding(top = if (compactPageMode) 4.dp else 8.dp),
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .padding(top = if (compactPageMode) 4.dp else 8.dp)
+              .then(editHighlightModifier),
         )
       }
     }
@@ -410,18 +687,14 @@ private fun RenderWordBlock(
             withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("$marker  ") }
           }
           block.runs.forEach { run ->
-            val parsedColor =
-              if (!nightMode && run.colorHex != null) {
-                runCatching { Color(android.graphics.Color.parseColor("#${run.colorHex}")) }
-                  .getOrNull()
-              } else null
+            val safeColor = resolveContrastSafeRunColor(run.colorHex, surfaceColor)
             withStyle(
               SpanStyle(
                 fontWeight = if (run.bold) FontWeight.Bold else FontWeight.Normal,
                 fontStyle = if (run.italic) FontStyle.Italic else FontStyle.Normal,
                 textDecoration =
                   if (run.underline) TextDecoration.Underline else TextDecoration.None,
-                color = parsedColor ?: Color.Unspecified,
+                color = safeColor ?: Color.Unspecified,
               )
             ) {
               append(run.text)
@@ -452,7 +725,11 @@ private fun RenderWordBlock(
             ),
           color = textColor,
           textAlign = resolveWordTextAlign(block.align, block.isRtl),
-          modifier = Modifier.fillMaxWidth().padding(start = indentDp),
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .padding(start = indentDp)
+              .then(editHighlightModifier),
         )
       }
     }
@@ -484,8 +761,17 @@ private fun RenderWordBlock(
       }
     }
     is WordBlock.Table -> {
-      OoxmlTableView(
+      OoxmlWordTableView(
         rows = block.rows,
+        tableIndex = block.tableIndex,
+        isCompact = compactPageMode,
+        isEditMode = isEditMode,
+        tableCellEdits = tableCellEdits,
+        onCellClick = { rIdx, cIdx, currentText ->
+          if (isEditMode && block.tableIndex >= 0) {
+            onTableCellClick(block.tableIndex, rIdx, cIdx, currentText)
+          }
+        },
         surfaceColor = surfaceColor,
         headerSurfaceColor = altSurfaceColor,
         textColor = textColor,
@@ -522,7 +808,6 @@ internal fun FloatingReaderPill(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-      // Page Layout <-> Mobile Reflow Toggle (matching Word / PPT mobile switch)
       Surface(
         onClick = onTogglePageLayout,
         shape = CircleShape,

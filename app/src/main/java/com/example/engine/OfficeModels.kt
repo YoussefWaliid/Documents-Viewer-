@@ -46,12 +46,18 @@ data class StyledRun(
   val colorHex: String? = null,
 )
 
+data class WordTableCell(
+  val text: String,
+  val colSpan: Int = 1,
+)
+
 sealed class WordBlock {
   data class Heading(
     val level: Int,
     val text: String,
     val align: TextAlign = TextAlign.START,
     val isRtl: Boolean = false,
+    val editId: String = "",
   ) : WordBlock()
 
   data class Paragraph(
@@ -61,6 +67,7 @@ sealed class WordBlock {
     val indentLevel: Int = 0,
     val align: TextAlign = TextAlign.START,
     val isRtl: Boolean = false,
+    val editId: String = "",
   ) : WordBlock()
 
   data class ImageBlock(
@@ -70,7 +77,8 @@ sealed class WordBlock {
   ) : WordBlock()
 
   data class Table(
-    val rows: List<List<String>>,
+    val rows: List<List<WordTableCell>>,
+    val tableIndex: Int = -1,
   ) : WordBlock()
 
   data object PageBreak : WordBlock()
@@ -101,6 +109,7 @@ data class ExcelSheet(
   val rows: List<ExcelRow>,
   val maxCols: Int,
   val isRtl: Boolean = false,
+  val zipPath: String = "",
 )
 
 sealed class PptSlideElement {
