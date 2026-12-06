@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,9 +14,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
@@ -34,6 +38,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,9 +51,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.BuildConfig
 import com.example.model.DocCategory
 import com.example.model.DocumentDetails
@@ -270,6 +281,7 @@ fun UpdateDialogHost(
   state: UpdateDialogState,
   onDismiss: () -> Unit,
   onDownload: (com.example.updater.GitHubReleaseInfo) -> Unit,
+  onCancelDownload: () -> Unit,
   onInstall: (File) -> Unit,
   onOpenUnknownSourcesSettings: () -> Unit,
 ) {
@@ -278,14 +290,14 @@ fun UpdateDialogHost(
     UpdateDialogState.Checking -> {
       AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Checking GitHub Releases") },
+        title = { Text("Checking for Updates") },
         text = {
           Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
           ) {
             CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
-            Text("Querying latest release…", style = MaterialTheme.typography.bodyMedium)
+            Text("Checking GitHub Releases…", style = MaterialTheme.typography.bodyMedium)
           }
         },
         confirmButton = {
@@ -325,7 +337,7 @@ fun UpdateDialogHost(
             tint = MaterialTheme.colorScheme.error,
           )
         },
-        title = { Text("Update Check Failed") },
+        title = { Text("Update Failed") },
         text = { Text(state.message, style = MaterialTheme.typography.bodyMedium) },
         confirmButton = {
           Button(onClick = onDismiss) { Text("Close") }
@@ -334,87 +346,228 @@ fun UpdateDialogHost(
     }
     is UpdateDialogState.Available -> {
       val rel = state.release
-      AlertDialog(
+      val formattedNotes = remember(rel.changelogBody) { formatReleaseNotes(rel.changelogBody) }
+
+      Dialog(
         onDismissRequest = onDismiss,
-        icon = {
-          Icon(
-            Icons.Outlined.SystemUpdate,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-          )
-        },
-        title = { Text("Update Available: ${rel.tagName}") },
-        text = {
-          Column(modifier = Modifier.fillMaxWidth()) {
-            Text(
-              "Installed: v${BuildConfig.VERSION_NAME} → New: ${rel.tagName}",
-              style = MaterialTheme.typography.labelMedium,
-              color = MaterialTheme.colorScheme.primary,
-            )
-            if (rel.apkSizeBytes > 0L) {
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+      ) {
+        Surface(
+          shape = RoundedCornerShape(24.dp),
+          color = MaterialTheme.colorScheme.surface,
+          tonalElevation = 6.dp,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+        ) {
+          Column(
+            modifier = Modifier.padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Box(
+                modifier =
+                  Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  imageVector = Icons.Outlined.SystemUpdate,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+              }
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = "New Update Ready",
+                  style = MaterialTheme.typography.titleLarge,
+                  fontWeight = FontWeight.Bold,
+                )
+                Text(
+                  text = "DocSwift ${rel.tagName}",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
+              if (rel.apkSizeBytes > 0L) {
+                Surface(
+                  color = MaterialTheme.colorScheme.surfaceVariant,
+                  shape = RoundedCornerShape(8.dp),
+                ) {
+                  Text(
+                    text = formatBytes(rel.apkSizeBytes),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                  )
+                }
+              }
+            }
+
+            // Version pill bar
+            Surface(
+              color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+              ) {
+                Text(
+                  text = "v${BuildConfig.VERSION_NAME}",
+                  style = MaterialTheme.typography.labelLarge,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Icon(
+                  imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                  text = rel.tagName,
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
+            }
+
+            // Clean formatted release notes
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
               Text(
-                "Package size: ${formatBytes(rel.apkSizeBytes)}",
+                text = "WHAT'S NEW",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
+              Box(
+                modifier =
+                  Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 180.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                    .padding(12.dp)
+                    .verticalScroll(rememberScrollState()),
+              ) {
+                Text(
+                  text = formattedNotes,
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+              }
             }
-            Spacer(modifier = Modifier.height(10.dp))
-            Box(
-              modifier =
-                Modifier
-                  .fillMaxWidth()
-                  .heightIn(max = 200.dp)
-                  .clip(RoundedCornerShape(10.dp))
-                  .background(MaterialTheme.colorScheme.surfaceVariant)
-                  .padding(12.dp)
-                  .verticalScroll(rememberScrollState()),
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-              Text(
-                text = rel.changelogBody.ifBlank { "Performance and stability improvements." },
-                style = MaterialTheme.typography.bodyMedium,
-              )
+              OutlinedButton(
+                onClick = onDismiss,
+                modifier = Modifier.weight(1f),
+              ) {
+                Text("Later")
+              }
+              Button(
+                onClick = { onDownload(rel) },
+                modifier = Modifier.weight(1.3f).testTag("update_now_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Download,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Update Now")
+              }
             }
           }
-        },
-        confirmButton = {
-          Button(
-            onClick = { onDownload(rel) },
-            modifier = Modifier.testTag("update_now_button"),
-          ) {
-            Text("Update Now")
-          }
-        },
-        dismissButton = {
-          TextButton(onClick = onDismiss) { Text("Later") }
-        },
-      )
+        }
+      }
     }
     is UpdateDialogState.Downloading -> {
-      AlertDialog(
+      Dialog(
         onDismissRequest = {},
-        title = { Text("Downloading ${state.release.tagName}") },
-        text = {
-          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (state.totalBytes > 0L) {
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+      ) {
+        Surface(
+          shape = RoundedCornerShape(24.dp),
+          color = MaterialTheme.colorScheme.surface,
+          tonalElevation = 6.dp,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+        ) {
+          Column(
+            modifier = Modifier.padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 3.dp)
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = "Downloading ${state.release.tagName}",
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                )
+                Text(
+                  text =
+                    if (state.bytesRead == 0L) "Connecting to GitHub Releases…"
+                    else "Downloading APK package…",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+
+            if (state.bytesRead > 0L && state.totalBytes > 0L) {
               LinearProgressIndicator(
                 progress = { state.fraction },
+                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+              )
+              Row(
                 modifier = Modifier.fillMaxWidth(),
-              )
-              Text(
-                "${formatBytes(state.bytesRead)} / ${formatBytes(state.totalBytes)} (${(state.fraction * 100).toInt()}%)",
-                style = MaterialTheme.typography.labelMedium,
-              )
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Text(
+                  text = "${formatBytes(state.bytesRead)} / ${formatBytes(state.totalBytes)}",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                  text = "${(state.fraction * 100).toInt()}%",
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
             } else {
-              LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-              Text(
-                "Downloaded ${formatBytes(state.bytesRead)}…",
-                style = MaterialTheme.typography.labelMedium,
+              LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
               )
             }
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.End,
+            ) {
+              TextButton(onClick = onCancelDownload) {
+                Text("Cancel")
+              }
+            }
           }
-        },
-        confirmButton = {},
-      )
+        }
+      }
     }
     is UpdateDialogState.ReadyToInstall -> {
       AlertDialog(
@@ -422,7 +575,7 @@ fun UpdateDialogHost(
         title = { Text("Ready to Install") },
         text = {
           Text(
-            "${state.release.apkAssetName} downloaded cleanly. Tap Install to launch the Android package installer.",
+            "${state.release.apkAssetName} downloaded cleanly. Tap Install to launch the Android installer.",
             style = MaterialTheme.typography.bodyMedium,
           )
         },
@@ -460,6 +613,50 @@ fun UpdateDialogHost(
           }
         },
       )
+    }
+  }
+}
+
+private fun formatReleaseNotes(raw: String): AnnotatedString {
+  if (raw.isBlank()) {
+    return AnnotatedString("Performance improvements and bug fixes.")
+  }
+  val cleanedLines =
+    raw.lines()
+      .map { it.trim() }
+      .filter { line ->
+        line.isNotBlank() &&
+          !line.startsWith("**Full Changelog**") &&
+          !line.startsWith("Automated build from commit") &&
+          !line.contains("Install `DocSwift-")
+      }
+      .map { line ->
+        line
+          .removePrefix("### ")
+          .removePrefix("## ")
+          .removePrefix("# ")
+          .replace("`", "")
+          .replace(Regex("\\*\\*([^*]+)\\*\\*"), "$1")
+          .replace(Regex("https?://\\S+"), "")
+          .trim()
+      }
+      .filter { it.isNotBlank() }
+
+  if (cleanedLines.isEmpty()) {
+    return AnnotatedString("Latest build with performance and stability updates.")
+  }
+
+  return buildAnnotatedString {
+    cleanedLines.forEachIndexed { idx, line ->
+      if (idx > 0) append("\n")
+      if (line.startsWith("- ") || line.startsWith("* ")) {
+        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("• ") }
+        append(line.drop(2).trim())
+      } else if (line.startsWith("What's Changed", ignoreCase = true) || line.startsWith("What's New", ignoreCase = true)) {
+        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(line) }
+      } else {
+        append(line)
+      }
     }
   }
 }

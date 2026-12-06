@@ -62,6 +62,17 @@ class MainActivity : ComponentActivity() {
       val updateState by viewModel.updateState.collectAsStateWithLifecycle()
       val updateBadge by viewModel.availableUpdateBadge.collectAsStateWithLifecycle()
       val pendingExternalDoc by viewModel.pendingExternalDoc.collectAsStateWithLifecycle()
+      val pendingApkInstall by viewModel.pendingApkInstall.collectAsStateWithLifecycle()
+
+      LaunchedEffect(pendingApkInstall) {
+        val apkFile = pendingApkInstall
+        if (apkFile != null) {
+          viewModel.consumePendingApkInstall()
+          viewModel.installDownloadedApk(apkFile) { installIntent ->
+            startActivity(installIntent)
+          }
+        }
+      }
 
       val lifecycleOwner = LocalLifecycleOwner.current
       DisposableEffect(lifecycleOwner) {
@@ -90,6 +101,7 @@ class MainActivity : ComponentActivity() {
           state = updateState,
           onDismiss = viewModel::dismissUpdateDialog,
           onDownload = viewModel::startUpdateDownload,
+          onCancelDownload = viewModel::cancelUpdateDownload,
           onInstall = { apkFile ->
             viewModel.installDownloadedApk(apkFile) { installIntent ->
               startActivity(installIntent)

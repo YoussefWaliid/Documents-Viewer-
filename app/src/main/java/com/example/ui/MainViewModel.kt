@@ -355,33 +355,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  private var downloadJob: kotlinx.coroutines.Job? = null
+  private val _pendingApkInstall = MutableStateFlow<File?>(null)
+  val pendingApkInstall: StateFlow<File?> = _pendingApkInstall
+
   fun startUpdateDownload(release: GitHubReleaseInfo) {
-    viewModelScope.launch {
-      updateManager.downloadApk(release).collect { progress ->
-        when (progress) {
-          is ApkDownloadProgress.Downloading -> {
-            _updateState.value =
-              UpdateDialogState.Downloading(
-                release = release,
-                fraction = progress.fraction,
-                bytesRead = progress.bytesRead,
-                totalBytes = progress.totalBytes,
-              )
-          }
-          is ApkDownloadProgress.Completed -> {
-            if (updateManager.canInstallPackages()) {
-              _updateState.value = UpdateDialogState.ReadyToInstall(release, progress.apkFile)
-            } else {
+    downloadJob?.cancel()
+    // Immediately switch UI before network handshake so button responds in <16ms
+    _updateState.value =
+      UpdateDialogState.Downloading(
+        release = release,
+        fraction = 0f,
+        bytesRead = 0L,
+        totalBytes = release.apkSizeBytes,
+      )
+    downloadJob =
+      viewModelScope.launch {
+        updateManager.downloadApk(release).collect { progress ->
+          when (progress) {
+            is ApkDownloadProgress.Downloading -> {
               _updateState.value =
-                UpdateDialogState.NeedsUnknownSourcesPermission(release, progress.apkFile)
+                UpdateDialogState.Downloading(
+                  release = release,
+                  fraction = progress.fraction,
+                  bytesRead = progress.bytesRead,
+                  totalBytes = progress.totalBytes,
+                )
             }
-          }
-          is ApkDownloadProgress.Failed -> {
-            _updateState.value = UpdateDialogState.Error(progress.message)
+            is ApkDownloadProgress.Completed -> {
+              if (updateManager.canInstallPackages()) {
+                _updateState.value = UpdateDialogState.ReadyToInstall(release, progress.apkFile)
+                _pendingApkInstall.value = progress.apkFile
+              } else {
+                _updateState.value =
+                  UpdateDialogState.NeedsUnknownSourcesPermission(release, progress.apkFile)
+              }
+            }
+            is ApkDownloadProgress.Failed -> {
+              _updateState.value = UpdateDialogState.Error(progress.message)
+            }
           }
         }
       }
-    }
+  }
+
+  fun cancelUpdateDownload() {
+    downloadJob?.cancel()
+    downloadJob = null
+    _updateState.value = UpdateDialogState.Hidden
+  }
+
+  fun consumePendingApkInstall() {
+    _pendingApkInstall.value = null
   }
 
   fun installDownloadedApk(apkFile: File, launchIntent: (Intent) -> Unit) {
@@ -415,6 +440,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun dismissUpdateDialog() {
+    downloadJob?.cancel()
     _updateState.update { UpdateDialogState.Hidden }
   }
 }

@@ -58,9 +58,15 @@ jobs:
       - name: Ensure gradlew is executable
         run: chmod +x gradlew
 
+      - name: Cache fallback debug.keystore across builds
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: docswift-debug-keystore-v1
+
       - name: Prepare debug.keystore
         run: |
-          if [ ! -f debug.keystore ]; then
+          if [ ! -s debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
               tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore || rm -f debug.keystore
             fi
@@ -70,6 +76,7 @@ jobs:
                 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
             fi
           fi
+          keytool -list -keystore debug.keystore -storepass android | head -n 6
 
       - name: Resolve version and release tag
         id: meta
@@ -154,9 +161,9 @@ jobs:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: DocSwift ${{ steps.meta.outputs.tag }}
           body: |
-            Automated build from commit `${{ github.sha }}` on `${{ github.ref_name }}`.
-            - **Version:** `${{ steps.meta.outputs.version_name }}` (build `${{ steps.meta.outputs.version_code }}`)
-            - **Auto-Update Ready:** Download and install `DocSwift-${{ steps.meta.outputs.tag }}.apk` directly or update in-app.
+            ### What's New in ${{ steps.meta.outputs.tag }}
+            - Build `${{ steps.meta.outputs.version_code }}` compiled from `${{ github.ref_name }}`
+            - Install `DocSwift-${{ steps.meta.outputs.tag }}.apk` directly or update inside DocSwift
           generate_release_notes: true
           draft: false
           prerelease: false

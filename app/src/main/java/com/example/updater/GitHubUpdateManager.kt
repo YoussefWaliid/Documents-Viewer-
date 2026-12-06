@@ -159,8 +159,9 @@ class GitHubUpdateManager(
 
   fun downloadApk(release: GitHubReleaseInfo): Flow<ApkDownloadProgress> =
     flow {
+      emit(ApkDownloadProgress.Downloading(0L, release.apkSizeBytes))
+
       val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-      // Remove stale APKs before downloading
       updatesDir.listFiles()?.forEach { file ->
         if (file.name.endsWith(".apk")) file.delete()
       }
@@ -186,6 +187,7 @@ class GitHubUpdateManager(
             return@flow
           }
           val totalBytes = body.contentLength().takeIf { it > 0L } ?: release.apkSizeBytes
+          emit(ApkDownloadProgress.Downloading(0L, totalBytes))
           var bytesReadTotal = 0L
           var lastEmittedBytes = 0L
 
@@ -196,7 +198,7 @@ class GitHubUpdateManager(
               while (read != -1) {
                 output.write(buffer, 0, read)
                 bytesReadTotal += read
-                if (bytesReadTotal - lastEmittedBytes >= 64 * 1024 || bytesReadTotal == totalBytes) {
+                if (bytesReadTotal - lastEmittedBytes >= 24 * 1024 || bytesReadTotal == totalBytes) {
                   lastEmittedBytes = bytesReadTotal
                   emit(ApkDownloadProgress.Downloading(bytesReadTotal, totalBytes))
                 }
